@@ -116,9 +116,9 @@
     <string name="sync_status_disconnected">Not connected</string>
     <string name="sync_last_fmt">Last sync: %1$s (%2$d files)</string>
     <string name="sync_status_error">Last sync had an error</string>
-    <string name="sync_status_no_access">Folder access lost. please pick it again</string>
-    <string name="sync_done_updated">Synced. updates merged</string>
-    <string name="sync_done_ok">Synced. already up to date</string>
+    <string name="sync_status_no_access">Folder access lost. Please pick it again</string>
+    <string name="sync_done_updated">Synced. Updates merged</string>
+    <string name="sync_done_ok">Synced. Already up to date</string>
     <string name="sync_failed">Sync failed</string>
 
     <!-- Import & Backup -->

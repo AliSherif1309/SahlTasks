@@ -350,7 +350,7 @@ class TaskDetailActivity : SahlActivity() {
         fun setDue(day: Long?) {
             val kind = t.recurrenceRule.substringBefore(':')
             val rec = if (kind in setOf("MONTHLY", "YEARLY", "HIJRI_MONTHLY", "HIJRI_YEARLY") &&
-                t.recurrenceRule.substringAfterLast(':').contains(',').not())
+                ',' !in t.recurrenceRule.substringAfterLast(':'))
                 t.recurrenceRule.split(':').take(2).joinToString(":") else t.recurrenceRule
             task = t.copy(dueDateEpochDay = day, dueTimeMin = if (day == null) null else t.dueTimeMin, recurrenceRule = rec)
             dirty = true; flushTask(); renderMetaChips()

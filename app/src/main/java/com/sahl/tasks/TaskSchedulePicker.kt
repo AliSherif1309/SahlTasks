@@ -58,7 +58,7 @@ object TaskSchedulePicker {
     private fun reminderLabel(a: Activity, offset: Int): String = when (offset) {
         -1 -> a.getString(R.string.none)
         0 -> a.getString(R.string.reminder_at_due)
-        else -> a.getString(R.string.reminder_minutes, TasksWidgetProvider.number(a, offset))
+        else -> a.getString(R.string.reminder_minutes, Fmt.number(a, offset))
     }
 
     private fun recurrence(a: Activity, task: Task, change: (Task) -> Unit) {
@@ -85,7 +85,7 @@ object TaskSchedulePicker {
         val amount = SahlUi.field(a, a.getString(R.string.repeat_interval), p).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             val value = previous?.getOrNull(1)?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 1
-            setText(TasksWidgetProvider.number(a, value).filter(Char::isDigit))
+            setText(Fmt.number(a, value).filter(Char::isDigit))
         }
         root.addView(amount)
         if (hijriMonthly) {
@@ -192,7 +192,7 @@ object TaskSchedulePicker {
         SahlUi.optionsSheet(a, a.getString(R.string.prayer_offset), listOf(0, 5, 10, 15, 30, 60).map { minutes ->
             val anchor = "$key:+$minutes"
             val label = if (minutes == 0) a.getString(R.string.prayer_at_time)
-                else a.getString(R.string.prayer_minutes_after, TasksWidgetProvider.number(a, minutes))
+                else a.getString(R.string.prayer_minutes_after, Fmt.number(a, minutes))
             SahlUi.Option(label, R.drawable.ic_time, task.prayerAnchor == anchor) {
                 change(task.copy(prayerAnchor = anchor, dueDateEpochDay = task.dueDateEpochDay ?: Fmt.today(),
                     reminderOffsetMin = task.reminderOffsetMin.takeIf { it >= 0 } ?: 0))

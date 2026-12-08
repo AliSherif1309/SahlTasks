@@ -12,7 +12,6 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
-import java.text.NumberFormat
 
 class TasksWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) =
@@ -63,9 +62,6 @@ class TasksWidgetProvider : AppWidgetProvider() {
         internal fun fill(id: String, complete: Boolean) =
             Intent().putExtra(TASK_ID, id).putExtra(CHECKED, complete)
 
-        internal fun number(context: Context, count: Int): String =
-            NumberFormat.getIntegerInstance(context.resources.configuration.locales[0]).format(count)
-
         @Suppress("DEPRECATION") // RemoteViewsService supports the entire API 26–35 range.
         internal fun views(context: Context, widgetId: Int, count: Int): RemoteViews {
             val p = SahlUi.palette(context)
@@ -79,9 +75,11 @@ class TasksWidgetProvider : AppWidgetProvider() {
                 setInt(R.id.widget_tasks_root, "setLayoutDirection", if (SahlUi.isArabic(context)) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR)
                 setInt(R.id.widget_tasks_root, "setBackgroundResource", if (p.dark) R.drawable.widget_tasks_bg_dark else R.drawable.widget_tasks_bg)
                 setTextViewText(R.id.widget_title, context.getString(R.string.today))
-                setTextViewText(R.id.widget_count, context.getString(R.string.widget_pending, number(context, count)))
+                setTextViewText(R.id.widget_count, context.getString(R.string.widget_pending, Fmt.number(context, count)))
                 setTextViewText(R.id.widget_empty, context.getString(R.string.widget_empty))
+                setInt(R.id.widget_header, "setBackgroundColor", if (p.dark) SahlUi.EMERALD_DEEP else SahlUi.EMERALD)
                 setTextColor(R.id.widget_count, p.gold)
+                setInt(R.id.widget_refresh, "setColorFilter", p.gold)
                 setTextColor(R.id.widget_empty, p.muted)
                 setContentDescription(R.id.widget_add, context.getString(R.string.widget_quick_add))
                 setContentDescription(R.id.widget_refresh, context.getString(R.string.widget_refresh))

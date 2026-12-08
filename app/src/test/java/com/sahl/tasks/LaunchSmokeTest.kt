@@ -117,7 +117,7 @@ class LaunchSmokeTest {
         drainRepository()
         val activity = ctrl.get()
         val input = descendants(activity.window.decorView).filterIsInstance<EditText>()
-            .single { it.hint == activity.getString(R.string.quick_add_hint) }
+            .single { it.hint.toString() == activity.getString(R.string.quick_add_hint) }
         assertTrue(input.hasFocus())
         ctrl.pause().stop().destroy()
     }
@@ -136,7 +136,7 @@ class LaunchSmokeTest {
             val dialog = ShadowDialog.getLatestDialog()
             assertTrue(dialog.isShowing)
             assertTrue(descendants(requireNotNull(dialog.window).decorView).filterIsInstance<TextView>()
-                .any { it.text == activity.getString(item) })
+                .any { it.text.toString() == activity.getString(item) })
             dialog.dismiss()
         }
         ctrl.pause().stop().destroy()
@@ -154,7 +154,7 @@ class LaunchSmokeTest {
             val dialog = ShadowDialog.getLatestDialog()
             assertTrue(dialog.isShowing)
             val pills = descendants(requireNotNull(dialog.window).decorView).filterIsInstance<TextView>()
-                .filter { it.text == activity.getString(R.string.health_optional) }.toList()
+                .filter { it.text.toString() == activity.getString(R.string.health_optional) }.toList()
             assertEquals(2, pills.size)
             pills.forEach { pill ->
                 assertEquals(1, pill.maxLines)
@@ -196,7 +196,7 @@ class LaunchSmokeTest {
     }
 
     private fun clickLabel(root: View, label: String) {
-        val text = descendants(root).filterIsInstance<TextView>().first { it.text == label }
+        val text = descendants(root).filterIsInstance<TextView>().first { it.text.toString() == label }
         val click = generateSequence<View>(text) { it.parent as? View }.first { it.isClickable }
         assertTrue(click.performClick())
     }

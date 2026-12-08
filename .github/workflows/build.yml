@@ -2,7 +2,6 @@ name: Build and release Sahl Tasks
 on:
   pull_request:
   push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
+import java.time.Instant
+import java.time.ZoneId
 
 class TasksWidgetService : RemoteViewsService() {
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = Factory(applicationContext)
@@ -21,12 +23,19 @@ class TasksWidgetService : RemoteViewsService() {
             rows = runCatching {
                 TaskDb(app).use { db ->
                     val progress = db.progress()
-                    TasksWidgetProvider.todayTasks(db).map { task ->
-                        val due = task.dueDateEpochDay?.let { Fmt.date(localized, it) }
-                        val time = task.dueTimeMin?.let { Fmt.time(localized, it) }
+                    val tasks = TasksWidgetProvider.todayTasks(db)
+                    val prayers = if (tasks.any { it.prayerAnchor.isNotEmpty() }) AdhanUnionBridge.query(app) else emptyList()
+                    val zone = ZoneId.systemDefault()
+                    tasks.map { task ->
+                        val day = requireNotNull(task.dueDateEpochDay)
+                        val due = Fmt.date(localized, day)
+                        val anchor = AdhanUnionBridge.resolve(task.prayerAnchor, day, prayers, zone)
+                        val dueMinute = anchor?.let { Instant.ofEpochMilli(it).atZone(zone).let { time -> time.hour * 60 + time.minute } }
+                            ?: task.dueTimeMin
+                        val time = dueMinute?.let { Fmt.time(localized, it) }
                         val checklist = progress[task.id]?.let { (done, total) ->
                             localized.getString(R.string.widget_checklist,
-                                TasksWidgetProvider.number(localized, done), TasksWidgetProvider.number(localized, total))
+                                Fmt.number(localized, done), Fmt.number(localized, total))
                         }
                         Row(task, listOfNotNull(due, time, checklist).joinToString("  "))
                     }

@@ -27,10 +27,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
             REMINDER, BOUNDARY -> Unit
             else -> if (action !in reschedule) return
         }
-        handle(context, action, id, goAsync())
-    }
-
-    internal fun handle(context: Context, action: String, id: String?, result: PendingResult?) {
+        val result = goAsync()
         val repo = TaskRepo.get(context)
         repo.io({ db ->
             when (action) {
