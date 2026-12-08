@@ -204,4 +204,6 @@
     <string name="update_progress">Downloading: %1$d%%</string>
     <string name="update_open_browser">You can open the release page and download it there.</string>
     <string name="update_browser">Open release page</string>
+    <string name="next_occurrence">Next occurrence: %1$s</string>
+    <string name="undo_unavailable">Undo is unavailable because the task has changed.</string>
 </resources>
