@@ -94,4 +94,37 @@ class TasksToolsHubTest {
             assertEquals(3000L, db.task(successor.id, includeDeleted = true)?.deletedAt)
         }
     }
+
+    @Test fun undoRecurringCompletionTombstonesSuccessorAndCanBeCompletedAgain() {
+        val app = RuntimeEnvironment.getApplication()
+        TaskDb(app).use { db ->
+            db.upsert(Task("undo-repeat", title = "Repeat", recurrenceRule = "DAILY:1"))
+            db.upsert(ChecklistItem("undo-step", "undo-repeat", "Step", isDone = true))
+            db.setCompleted("undo-repeat", true, 1000, 1000)
+            val successorId = RecurrenceEngine.successorId("undo-repeat")
+            assertEquals(true, db.task("undo-repeat")?.isCompleted)
+            assertEquals(false, db.checklist(successorId).single().isDone)
+            assertEquals(true, db.undoRecurringCompletion("undo-repeat", 1000, 2000))
+            assertEquals(false, db.task("undo-repeat")?.isCompleted)
+            assertEquals(null, db.task(successorId))
+            assertEquals(2000L, db.task(successorId, includeDeleted = true)?.deletedAt)
+            assertEquals(2000L, db.allItems(true).single { it.taskId == successorId }.deletedAt)
+            db.setCompleted("undo-repeat", true, 3000, 3000)
+            assertEquals(0L, db.task(successorId)?.deletedAt)
+            assertEquals(false, db.checklist(successorId).single().isDone)
+        }
+    }
+
+    @Test fun undoDoesNotOverwriteAnEditedSuccessor() {
+        val app = RuntimeEnvironment.getApplication()
+        TaskDb(app).use { db ->
+            db.upsert(Task("changed-repeat", title = "Repeat", recurrenceRule = "DAILY:1"))
+            db.setCompleted("changed-repeat", true, 1000, 1000)
+            val next = requireNotNull(db.task(RecurrenceEngine.successorId("changed-repeat")))
+            db.upsert(next.copy(title = "Edited", updatedAt = 1500))
+            assertEquals(false, db.undoRecurringCompletion("changed-repeat", 1000, 2000))
+            assertEquals("Edited", db.task(next.id)?.title)
+            assertEquals(true, db.task("changed-repeat")?.isCompleted)
+        }
+    }
 }
