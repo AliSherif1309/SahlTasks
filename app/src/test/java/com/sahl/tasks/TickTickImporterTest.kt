@@ -10,25 +10,25 @@ import java.time.ZoneOffset
 
 class TickTickImporterTest {
 
-    private val sampleTickTickCsv = """
-"Date: 2026-12-01+0000"
-"Version: 7.1"
-"Status: 
-0 Normal
-1 Completed
-2 Archived"
-"Folder Name","List Name","Title","Kind","Tags","Content","Is Check list","Start Date","Due Date","Reminder","Repeat","Priority","Status","Created Time","Completed Time","Order","Timezone","Is All Day","Is Floating","Column Name","Column Order","View Mode","taskId","parentId"
-"","Inbox","Buy groceries","CHECKLIST","errands, home","Remember ""fresh"" produce
-▫Milk
-▪Whole wheat bread
-- [ ] Olive oil
-- [x] Honey","Y","","2026-12-10T09:30:00+0000","","","5","0","2026-12-01T08:00:00+0000","","100","UTC","false","false","","","list","tt-100",""
-"","Work","Quarterly review","TEXT","q4","Line 1
-Line 2 with ""quotes""","N","","2026-12-15T00:00:00+0000","","","3","0","2026-12-01T09:00:00+0000","","200","UTC","true","false","","","list","tt-200",""
-"","Work","Prepare slides","TEXT","","","N","","","","","1","0","2026-12-01T09:05:00+0000","","1","UTC","true","false","","","list","tt-201","tt-200"
-"","Work","Send summary","TEXT","","","N","","","","","0","2","2026-12-01T09:10:00+0000","2026-12-02T10:00:00+0000","2","UTC","true","false","","","list","tt-202","tt-200"
-"","شخصي","قراءة سورة الكهف","TEXT","جمعة","بعد الفجر","N","","2026-12-04T06:00:00+0000","","","1","2","2026-12-01T07:00:00+0000","2026-12-04T07:00:00+0000","300","UTC","false","false","","","list","tt-300",""
-""".trimIndent()
+    private val sampleTickTickCsv = buildString {
+        appendLine("\"Date: 2026-12-01+0000\"")
+        appendLine("\"Version: 7.1\"")
+        appendLine("\"Status: ")
+        appendLine("0 Normal")
+        appendLine("1 Completed")
+        appendLine("2 Archived\"")
+        appendLine("\"Folder Name\",\"List Name\",\"Title\",\"Kind\",\"Tags\",\"Content\",\"Is Check list\",\"Start Date\",\"Due Date\",\"Reminder\",\"Repeat\",\"Priority\",\"Status\",\"Created Time\",\"Completed Time\",\"Order\",\"Timezone\",\"Is All Day\",\"Is Floating\",\"Column Name\",\"Column Order\",\"View Mode\",\"taskId\",\"parentId\"")
+        appendLine("\"\",\"Inbox\",\"Buy groceries\",\"CHECKLIST\",\"errands, home\",\"Remember \"\"fresh\"\" produce")
+        appendLine("▫Milk")
+        appendLine("▪Whole wheat bread")
+        appendLine("- [ ] Olive oil")
+        appendLine("- [x] Honey\",\"Y\",\"\",\"2026-12-10T09:30:00+0000\",\"\",\"\",\"5\",\"0\",\"2026-12-01T08:00:00+0000\",\"\",\"100\",\"UTC\",\"false\",\"false\",\"\",\"\",\"list\",\"tt-100\",\"\"")
+        appendLine("\"\",\"Work\",\"Quarterly review\",\"TEXT\",\"q4\",\"Line 1")
+        appendLine("Line 2 with \"\"quotes\"\"\",\"N\",\"\",\"2026-12-15T00:00:00+0000\",\"\",\"\",\"3\",\"0\",\"2026-12-01T09:00:00+0000\",\"\",\"200\",\"UTC\",\"true\",\"false\",\"\",\"\",\"list\",\"tt-200\",\"\"")
+        appendLine("\"\",\"Work\",\"Prepare slides\",\"TEXT\",\"\",\"\",\"N\",\"\",\"\",\"\",\"\",\"1\",\"0\",\"2026-12-01T09:05:00+0000\",\"\",\"1\",\"UTC\",\"true\",\"false\",\"\",\"\",\"list\",\"tt-201\",\"tt-200\"")
+        appendLine("\"\",\"Work\",\"Send summary\",\"TEXT\",\"\",\"\",\"N\",\"\",\"\",\"\",\"\",\"0\",\"2\",\"2026-12-01T09:10:00+0000\",\"2026-12-02T10:00:00+0000\",\"2\",\"UTC\",\"true\",\"false\",\"\",\"\",\"list\",\"tt-202\",\"tt-200\"")
+        appendLine("\"\",\"شخصي\",\"قراءة سورة الكهف\",\"TEXT\",\"جمعة\",\"بعد الفجر\",\"N\",\"\",\"2026-12-04T06:00:00+0000\",\"\",\"\",\"1\",\"2\",\"2026-12-01T07:00:00+0000\",\"2026-12-04T07:00:00+0000\",\"300\",\"UTC\",\"false\",\"false\",\"\",\"\",\"list\",\"tt-300\",\"\"")
+    }
 
     @Test
     fun importsRealTickTickCsvWithPreambleChecklistsSubtasksAndArabic() {
