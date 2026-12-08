@@ -1,0 +1,269 @@
+package com.sahl.tasks
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/**
+ * Pure [SQLiteOpenHelper] store (`sahl_tasks.db`, WAL). UUID primary keys and sync metadata
+ * (`updated_at`, `deleted_at` tombstones) on every table. Checklists are unlimited per task.
+ *
+ * All methods are synchronous and must run on [TaskRepo]'s single background thread.
+ */
+class TaskDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
+    companion object {
+        const val NAME = "sahl_tasks.db"
+        const val VERSION = 1
+    }
+
+    init { setWriteAheadLoggingEnabled(true) }
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        db.setForeignKeyConstraintsEnabled(false) // tombstones + out-of-order sync arrivals; integrity is logical
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE lists (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                color_hex TEXT NOT NULL DEFAULT '$DEFAULT_LIST_COLOR',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                deleted_at INTEGER NOT NULL DEFAULT 0)"""
+        )
+        db.execSQL(
+            """CREATE TABLE tasks (
+                id TEXT PRIMARY KEY NOT NULL,
+                list_id TEXT,
+                title TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                due_date_epoch_day INTEGER,
+                due_time_min INTEGER,
+                priority INTEGER NOT NULL DEFAULT 0 CHECK (priority BETWEEN 0 AND 3),
+                is_completed INTEGER NOT NULL DEFAULT 0,
+                completed_at INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                tags_csv TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                deleted_at INTEGER NOT NULL DEFAULT 0,
+                trashed_at INTEGER NOT NULL DEFAULT 0)"""
+        )
+        db.execSQL(
+            """CREATE TABLE checklist_items (
+                id TEXT PRIMARY KEY NOT NULL,
+                task_id TEXT NOT NULL,
+                text TEXT NOT NULL DEFAULT '',
+                is_done INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                deleted_at INTEGER NOT NULL DEFAULT 0)"""
+        )
+        db.execSQL("CREATE INDEX idx_tasks_list ON tasks(list_id, deleted_at)")
+        db.execSQL("CREATE INDEX idx_items_task ON checklist_items(task_id, deleted_at)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Version 1 is the first schema; future migrations go here (never drop user data).
+    }
+
+    // ------------------------------------------------------------------ mapping
+
+    private fun Cursor.str(c: String): String = getString(getColumnIndexOrThrow(c)) ?: ""
+    private fun Cursor.strOrNull(c: String): String? = getColumnIndexOrThrow(c).let { if (isNull(it)) null else getString(it) }
+    private fun Cursor.long(c: String): Long = getLong(getColumnIndexOrThrow(c))
+    private fun Cursor.longOrNull(c: String): Long? = getColumnIndexOrThrow(c).let { if (isNull(it)) null else getLong(it) }
+
+    private fun Cursor.toList() = TaskList(str("id"), str("name"), str("color_hex"), long("sort_order"), long("updated_at"), long("deleted_at"))
+    private fun Cursor.toTask() = Task(
+        id = str("id"), listId = strOrNull("list_id"), title = str("title"), notes = str("notes"),
+        dueDateEpochDay = longOrNull("due_date_epoch_day"), dueTimeMin = longOrNull("due_time_min")?.toInt(),
+        priority = long("priority").toInt(), isCompleted = long("is_completed") != 0L, completedAt = long("completed_at"),
+        sortOrder = long("sort_order"), tagsCsv = str("tags_csv"), createdAt = long("created_at"),
+        updatedAt = long("updated_at"), deletedAt = long("deleted_at"), trashedAt = long("trashed_at"),
+    )
+    private fun Cursor.toItem() = ChecklistItem(str("id"), str("task_id"), str("text"), long("is_done") != 0L,
+        long("sort_order"), long("updated_at"), long("deleted_at"))
+
+    private fun <T> query(sql: String, args: Array<String>?, map: Cursor.() -> T): List<T> =
+        readableDatabase.rawQuery(sql, args).use { c -> buildList { while (c.moveToNext()) add(c.map()) } }
+
+    private fun values(l: TaskList) = ContentValues().apply {
+        put("id", l.id); put("name", l.name); put("color_hex", l.colorHex); put("sort_order", l.sortOrder)
+        put("updated_at", l.updatedAt); put("deleted_at", l.deletedAt)
+    }
+    private fun values(t: Task) = ContentValues().apply {
+        put("id", t.id); put("list_id", t.listId); put("title", t.title); put("notes", t.notes)
+        put("due_date_epoch_day", t.dueDateEpochDay); put("due_time_min", t.dueTimeMin); put("priority", t.priority.coerceIn(0, 3))
+        put("is_completed", if (t.isCompleted) 1 else 0); put("completed_at", t.completedAt); put("sort_order", t.sortOrder)
+        put("tags_csv", t.tagsCsv); put("created_at", t.createdAt); put("updated_at", t.updatedAt)
+        put("deleted_at", t.deletedAt); put("trashed_at", t.trashedAt)
+    }
+    private fun values(i: ChecklistItem) = ContentValues().apply {
+        put("id", i.id); put("task_id", i.taskId); put("text", i.text); put("is_done", if (i.isDone) 1 else 0)
+        put("sort_order", i.sortOrder); put("updated_at", i.updatedAt); put("deleted_at", i.deletedAt)
+    }
+
+    // ------------------------------------------------------------------ reads
+
+    fun lists(includeDeleted: Boolean = false): List<TaskList> =
+        query("SELECT * FROM lists" + (if (includeDeleted) "" else " WHERE deleted_at = 0") + " ORDER BY sort_order, name", null) { toList() }
+
+    fun tasks(includeDeleted: Boolean = false): List<Task> =
+        query("SELECT * FROM tasks" + (if (includeDeleted) "" else " WHERE deleted_at = 0"), null) { toTask() }
+
+    fun task(id: String): Task? = query("SELECT * FROM tasks WHERE id = ? AND deleted_at = 0", arrayOf(id)) { toTask() }.firstOrNull()
+
+    fun checklist(taskId: String): List<ChecklistItem> =
+        query("SELECT * FROM checklist_items WHERE task_id = ? AND deleted_at = 0 ORDER BY sort_order, rowid", arrayOf(taskId)) { toItem() }
+
+    fun allItems(includeDeleted: Boolean = true): List<ChecklistItem> =
+        query("SELECT * FROM checklist_items" + (if (includeDeleted) "" else " WHERE deleted_at = 0"), null) { toItem() }
+
+    /** task id → (done, total) for live checklist progress. */
+    fun progress(): Map<String, Pair<Int, Int>> =
+        query("SELECT task_id, SUM(is_done) AS d, COUNT(*) AS n FROM checklist_items WHERE deleted_at = 0 GROUP BY task_id", null) {
+            str("task_id") to (long("d").toInt() to long("n").toInt())
+        }.toMap()
+
+    fun snapshot(deviceId: String, now: Long): Snapshot =
+        Snapshot(deviceId, now, lists(true), tasks(true), allItems(true))
+
+    // ------------------------------------------------------------------ writes
+
+    fun upsert(l: TaskList) { writableDatabase.insertWithOnConflict("lists", null, values(l), SQLiteDatabase.CONFLICT_REPLACE) }
+    fun upsert(t: Task) { writableDatabase.insertWithOnConflict("tasks", null, values(t), SQLiteDatabase.CONFLICT_REPLACE) }
+    fun upsert(i: ChecklistItem) { writableDatabase.insertWithOnConflict("checklist_items", null, values(i), SQLiteDatabase.CONFLICT_REPLACE) }
+
+    /** Writes many records atomically (sync merge, import, restore). */
+    fun applyAll(lists: List<TaskList>, tasks: List<Task>, items: List<ChecklistItem>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            lists.forEach { upsert(it) }; tasks.forEach { upsert(it) }; items.forEach { upsert(it) }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+}
+
+/**
+ * Process-wide repository: one [TaskDb] plus ONE background thread for every read/write. Results are
+ * delivered on the main thread. Local writes notify [localChangeListener] (folder sync debounce).
+ */
+class TaskRepo private constructor(val app: Context) {
+    val db = TaskDb(app)
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "sahl-tasks-db").apply { isDaemon = true } }
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile var localChangeListener: (() -> Unit)? = null
+    private var lastStamp = 0L
+
+    companion object {
+        @Volatile private var instance: TaskRepo? = null
+        fun get(c: Context): TaskRepo {
+            val app = c.applicationContext
+            instance?.let { if (it.app === app) return it }
+            return synchronized(this) {
+                instance?.takeIf { it.app === app } ?: TaskRepo(app).also { instance = it }
+            }
+        }
+    }
+
+    /** Strictly increasing wall-clock stamp so successive local edits always order correctly. */
+    @Synchronized fun stamp(): Long {
+        val now = System.currentTimeMillis()
+        lastStamp = if (now > lastStamp) now else lastStamp + 1
+        return lastStamp
+    }
+
+    fun <T> io(work: (TaskDb) -> T, done: (T) -> Unit = {}, failed: (Throwable) -> Unit = {}) {
+        try {
+            executor.execute {
+                val result = try { Result.success(work(db)) } catch (t: Throwable) {
+                    Log.w("SahlTasks", "DB task failed", t); Result.failure(t)
+                }
+                main.post {
+                    try { result.fold(done, failed) } catch (t: Throwable) { Log.w("SahlTasks", "Callback failed", t) }
+                }
+            }
+        } catch (t: Throwable) { Log.w("SahlTasks", "Executor rejected work", t) }
+    }
+
+    /** Runs a local write, then notifies the sync debounce. */
+    fun write(work: (TaskDb) -> Unit, done: () -> Unit = {}) =
+        io({ work(it) }, { done(); localChangeListener?.invoke() })
+
+    // ------------------------------------------------------------------ task operations
+
+    fun saveTask(t: Task, done: () -> Unit = {}) { val s = stamp(); write({ it.upsert(t.copy(updatedAt = s)) }, done) }
+
+    fun setCompleted(t: Task, completed: Boolean, done: () -> Unit = {}) {
+        val s = stamp()
+        write({ db -> db.task(t.id)?.let { db.upsert(it.copy(isCompleted = completed, completedAt = if (completed) s else 0, updatedAt = s)) } }, done)
+    }
+
+    fun trashTask(id: String, done: () -> Unit = {}) {
+        val s = stamp(); write({ db -> db.task(id)?.let { db.upsert(it.copy(trashedAt = s, updatedAt = s)) } }, done)
+    }
+
+    fun restoreTask(id: String, done: () -> Unit = {}) {
+        val s = stamp(); write({ db -> db.task(id)?.let { db.upsert(it.copy(trashedAt = 0, updatedAt = s)) } }, done)
+    }
+
+    /** Permanently deletes = tombstones the task and its checklist so deletion syncs everywhere. */
+    private fun tombstoneTask(db: TaskDb, t: Task, s: Long) {
+        db.upsert(t.copy(deletedAt = s, updatedAt = s))
+        db.checklist(t.id).forEach { db.upsert(it.copy(deletedAt = s, updatedAt = s)) }
+    }
+
+    fun deleteForever(id: String, done: () -> Unit = {}) {
+        val s = stamp(); write({ db -> db.task(id)?.let { tombstoneTask(db, it, s) } }, done)
+    }
+
+    fun emptyTrash(done: () -> Unit = {}) {
+        val s = stamp(); write({ db -> db.tasks().filter { it.trashedAt > 0 }.forEach { tombstoneTask(db, it, s) } }, done)
+    }
+
+    // ------------------------------------------------------------------ lists
+
+    fun saveList(l: TaskList, done: () -> Unit = {}) { val s = stamp(); write({ it.upsert(l.copy(updatedAt = s)) }, done) }
+
+    /** Tombstones the list and moves its tasks to Trash (restorable into the Inbox). */
+    fun deleteList(id: String, done: () -> Unit = {}) {
+        val s = stamp()
+        write({ db ->
+            db.lists().firstOrNull { it.id == id }?.let { db.upsert(it.copy(deletedAt = s, updatedAt = s)) }
+            db.tasks().filter { it.listId == id }.forEach {
+                db.upsert(it.copy(listId = null, trashedAt = if (it.trashedAt > 0) it.trashedAt else s, updatedAt = s))
+            }
+        }, done)
+    }
+
+    // ------------------------------------------------------------------ checklist
+
+    /** Items are independent sync records: editing one never re-stamps the parent task (no LWW clobbering). */
+    fun saveItem(i: ChecklistItem, done: () -> Unit = {}) {
+        val s = stamp()
+        write({ db -> db.upsert(i.copy(updatedAt = s)) }, done)
+    }
+
+    fun deleteItem(i: ChecklistItem, done: () -> Unit = {}) {
+        val s = stamp()
+        write({ db -> db.upsert(i.copy(deletedAt = s, updatedAt = s)) }, done)
+    }
+
+    /** Rewrites sort orders after an up/down move; only changed rows get a new stamp. */
+    fun reorder(items: List<ChecklistItem>, done: () -> Unit = {}) {
+        val s = stamp()
+        write({ db ->
+            items.forEachIndexed { idx, it -> if (it.sortOrder != idx.toLong()) db.upsert(it.copy(sortOrder = idx.toLong(), updatedAt = s)) }
+        }, done)
+    }
+}

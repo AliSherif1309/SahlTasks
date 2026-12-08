@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sahl Tasks</string>
+
+    <!-- Common -->
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="rename">Rename</string>
+    <string name="restore">Restore</string>
+    <string name="undo">Undo</string>
+    <string name="clear">Clear</string>
+    <string name="close">Close</string>
+    <string name="back">Back</string>
+    <string name="more">More</string>
+    <string name="none">None</string>
+    <string name="never">Never</string>
+    <string name="today">Today</string>
+    <string name="tomorrow">Tomorrow</string>
+    <string name="yesterday">Yesterday</string>
+    <string name="next_week">Next week</string>
+    <string name="pick_date">Pick date…</string>
+    <string name="pick_time">Set time…</string>
+    <string name="no_date">No date</string>
+    <string name="no_time">No time</string>
+    <string name="overdue">Overdue</string>
+
+    <!-- Smart views & navigation -->
+    <string name="menu">Menu</string>
+    <string name="view_inbox">Inbox</string>
+    <string name="view_today">Today</string>
+    <string name="view_next7">Next 7 Days</string>
+    <string name="view_all">All Active</string>
+    <string name="view_completed">Completed</string>
+    <string name="view_trash">Trash</string>
+    <string name="section_lists">Lists</string>
+    <string name="new_list">New list</string>
+    <string name="edit_list">Edit list</string>
+    <string name="list_name_hint">List name</string>
+    <string name="list_color">List color</string>
+    <string name="delete_list">Delete list</string>
+    <string name="delete_list_msg">Delete "%1$s"? Its tasks will move to Trash and can be restored to Inbox.</string>
+    <string name="empty_trash">Empty Trash</string>
+    <string name="empty_trash_msg">Permanently delete all tasks in Trash? This will also remove them on synced devices.</string>
+    <string name="delete_forever">Delete forever</string>
+    <string name="delete_forever_msg">Permanently delete this task? This cannot be undone.</string>
+
+    <!-- Search & sort -->
+    <string name="search">Search</string>
+    <string name="search_hint">Search tasks, notes, tags…</string>
+    <string name="sort">Sort</string>
+    <string name="sort_due">Due date</string>
+    <string name="sort_priority">Priority</string>
+    <string name="sort_manual">Manual order</string>
+
+    <!-- Quick add & task list -->
+    <string name="quick_add_hint">Add a task…</string>
+    <string name="add_task">Add task</string>
+    <string name="choose_list">Choose list</string>
+    <string name="choose_date">Due date</string>
+    <string name="choose_priority">Priority</string>
+    <string name="priority_none">None</string>
+    <string name="priority_low">Low</string>
+    <string name="priority_medium">Medium</string>
+    <string name="priority_high">High</string>
+    <string name="empty_view_title">All clear</string>
+    <string name="empty_view_sub">No tasks here yet. Add one below.</string>
+    <string name="empty_search_sub">No tasks match your search.</string>
+    <string name="empty_trash_sub">Trash is empty.</string>
+    <string name="empty_completed_sub">No completed tasks yet.</string>
+    <string name="task_completed_msg">Task completed</string>
+    <string name="task_reopened_msg">Task reopened</string>
+    <string name="task_trashed_msg">Moved to Trash</string>
+    <string name="task_restored_msg">Restored from Trash</string>
+    <string name="checklist_progress_fmt">%1$d / %2$d</string>
+
+    <!-- Task detail -->
+    <string name="task_detail_title">Task</string>
+    <string name="task_title_hint">Task title</string>
+    <string name="task_notes_hint">Notes…</string>
+    <string name="tags_label">Tags</string>
+    <string name="tags_hint">work, errands, home</string>
+    <string name="checklist_section">Checklist</string>
+    <string name="checklist_add_hint">Add checklist item…</string>
+    <string name="checklist_add">Add item</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="remove_item">Remove item</string>
+    <string name="move_to_trash">Move to Trash</string>
+    <string name="mark_complete">Mark complete</string>
+    <string name="mark_active">Mark active</string>
+
+    <!-- Settings -->
+    <string name="settings">Settings</string>
+    <string name="section_appearance">Appearance &amp; Language</string>
+    <string name="language">Language</string>
+    <string name="lang_system">System default</string>
+    <string name="lang_en">English</string>
+    <string name="lang_ar">العربية</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">System default</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+
+    <!-- Folder sync -->
+    <string name="section_sync">Folder Sync</string>
+    <string name="sync_desc">Pick a shared folder (for example, one watched by Sahl Sync). Each device writes only its own file and merges everyone\'s changes safely.</string>
+    <string name="sync_pick_folder">Choose sync folder</string>
+    <string name="sync_change_folder">Change sync folder</string>
+    <string name="sync_now">Sync Now</string>
+    <string name="sync_disconnect">Disconnect</string>
+    <string name="sync_disconnect_msg">Stop syncing with this folder? Your local tasks stay untouched.</string>
+    <string name="sync_device_id">Device ID: %1$s</string>
+    <string name="sync_status_connected">Connected</string>
+    <string name="sync_status_disconnected">Not connected</string>
+    <string name="sync_last_fmt">Last sync: %1$s (%2$d files)</string>
+    <string name="sync_status_error">Last sync had an error</string>
+    <string name="sync_status_no_access">Folder access lost — please pick it again</string>
+    <string name="sync_done_updated">Synced — updates merged</string>
+    <string name="sync_done_ok">Synced — already up to date</string>
+    <string name="sync_failed">Sync failed</string>
+
+    <!-- Import & Backup -->
+    <string name="section_data">Import &amp; Backup</string>
+    <string name="import_ticktick">Import from TickTick (CSV)</string>
+    <string name="import_ticktick_desc">Imports lists, tasks, notes, priorities, due dates, tags, checklists and subtasks from a TickTick backup CSV.</string>
+    <string name="import_ticktick_done">Imported %1$d tasks, %2$d checklist items, and %3$d new lists.</string>
+    <string name="import_ticktick_failed">Could not import CSV: %1$s</string>
+    <string name="export_backup">Export Backup (JSON)</string>
+    <string name="export_backup_desc">Save all lists, tasks and checklists to a JSON file.</string>
+    <string name="export_backup_done">Backup saved</string>
+    <string name="export_backup_failed">Could not save backup</string>
+    <string name="import_backup">Import Backup (JSON)</string>
+    <string name="import_backup_desc">Restore from a Sahl Tasks JSON backup.</string>
+    <string name="import_backup_confirm_title">Restore backup?</string>
+    <string name="import_backup_confirm_msg">This will replace your current data with %1$d lists, %2$d tasks, and %3$d checklist items from this backup.</string>
+    <string name="import_backup_done">Backup restored</string>
+    <string name="import_backup_failed">Invalid backup file: %1$s</string>
+</resources>

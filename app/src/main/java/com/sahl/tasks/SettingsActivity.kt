@@ -1,0 +1,323 @@
+package com.sahl.tasks
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+/**
+ * Settings screen: Language (System/EN/AR), Theme (System/Light/Dark), Folder Sync (pick folder,
+ * deviceId, last sync status/time, Sync Now, Disconnect), TickTick CSV import, and full JSON
+ * backup export/import via SAF.
+ */
+class SettingsActivity : SahlActivity() {
+    companion object {
+        private const val REQ_SYNC_FOLDER = 101
+        private const val REQ_TICKTICK_CSV = 102
+        private const val REQ_EXPORT_BACKUP = 103
+        private const val REQ_IMPORT_BACKUP = 104
+    }
+
+    private lateinit var repo: TaskRepo
+    private lateinit var sync: FolderSyncManager
+
+    private lateinit var syncStatusView: TextView
+    private lateinit var syncMetaView: TextView
+    private lateinit var syncDeviceView: TextView
+    private lateinit var syncActionsBox: LinearLayout
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        repo = TaskRepo.get(this)
+        sync = FolderSyncManager.get(this)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(p.bg)
+        }
+
+        // Top bar
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(6))
+        }
+        topBar.addView(SahlUi.iconButton(this, R.drawable.ic_back, getString(R.string.back), p) { finish() })
+        topBar.addView(SahlUi.label(this, getString(R.string.settings), p, 20f, bold = true),
+            SahlUi.lp(0, WRAP_CONTENT, 1f, start = dp(6)))
+        root.addView(topBar, SahlUi.lp())
+
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(6), dp(14), dp(28))
+        }
+
+        // ---- Appearance & Language ----
+        body.addView(sectionHeader(R.string.section_appearance))
+        val appearCard = SahlUi.card(this, p, padDp = 8)
+        appearCard.addView(SahlUi.sheetRow(this, p, getString(R.string.language), R.drawable.ic_language, trailing = langLabel(SahlUi.langPref(this))) {
+            pickLanguage()
+        })
+        appearCard.addView(View(this).apply { setBackgroundColor(p.ring) }, SahlUi.lp(MATCH_PARENT, dp(1), start = dp(10), end = dp(10)))
+        appearCard.addView(SahlUi.sheetRow(this, p, getString(R.string.theme),
+            if (p.dark) R.drawable.ic_moon else R.drawable.ic_sun, trailing = themeLabel(SahlUi.themePref(this))) {
+            pickTheme()
+        })
+        body.addView(appearCard, SahlUi.lp(bottom = dp(16)))
+
+        // ---- Folder Sync ----
+        body.addView(sectionHeader(R.string.section_sync))
+        val syncCard = SahlUi.card(this, p)
+        syncCard.addView(SahlUi.label(this, getString(R.string.sync_desc), p, 13.5f, color = p.muted), SahlUi.lp(bottom = dp(10)))
+
+        syncStatusView = SahlUi.label(this, "", p, 15f, bold = true)
+        syncCard.addView(syncStatusView, SahlUi.lp(bottom = dp(4)))
+
+        syncMetaView = SahlUi.label(this, "", p, 13f, color = p.muted)
+        syncCard.addView(syncMetaView, SahlUi.lp(bottom = dp(4)))
+
+        syncDeviceView = SahlUi.label(this, getString(R.string.sync_device_id, sync.deviceId), p, 12.5f, color = p.muted).apply {
+            typeface = Typeface.MONOSPACE
+            tag = "preserve-document-font"
+        }
+        syncCard.addView(syncDeviceView, SahlUi.lp(bottom = dp(12)))
+
+        syncActionsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        syncCard.addView(syncActionsBox, SahlUi.lp())
+        body.addView(syncCard, SahlUi.lp(bottom = dp(16)))
+
+        // ---- Import & Backup ----
+        body.addView(sectionHeader(R.string.section_data))
+        val dataCard = SahlUi.card(this, p, padDp = 8)
+        dataCard.addView(actionItem(R.drawable.ic_upload, R.string.import_ticktick, R.string.import_ticktick_desc) {
+            openDocument(REQ_TICKTICK_CSV, arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
+        })
+        dataCard.addView(View(this).apply { setBackgroundColor(p.ring) }, SahlUi.lp(MATCH_PARENT, dp(1), start = dp(10), end = dp(10)))
+        dataCard.addView(actionItem(R.drawable.ic_backup, R.string.export_backup, R.string.export_backup_desc) {
+            val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = TasksBackup.MIME
+                putExtra(Intent.EXTRA_TITLE, TasksBackup.FILE_NAME)
+            }
+            launchSaf(i, REQ_EXPORT_BACKUP)
+        })
+        dataCard.addView(View(this).apply { setBackgroundColor(p.ring) }, SahlUi.lp(MATCH_PARENT, dp(1), start = dp(10), end = dp(10)))
+        dataCard.addView(actionItem(R.drawable.ic_restore, R.string.import_backup, R.string.import_backup_desc) {
+            openDocument(REQ_IMPORT_BACKUP, arrayOf("application/json", "text/plain", "*/*"))
+        })
+        body.addView(dataCard, SahlUi.lp())
+
+        scroll.addView(body)
+        root.addView(scroll, SahlUi.lp(MATCH_PARENT, 0, 1f))
+        setRoot(root)
+        renderSyncCard()
+    }
+
+    private fun sectionHeader(res: Int) = SahlUi.label(this, getString(res), p, 13.5f, bold = true, color = p.green).apply {
+        setPadding(dp(6), dp(4), dp(6), dp(8))
+    }
+
+    private fun actionItem(iconRes: Int, titleRes: Int, descRes: Int, onClick: () -> Unit): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(10), dp(12), dp(10), dp(12))
+        background = SahlUi.ripple(null, p.green, dp(14))
+        isClickable = true; isFocusable = true
+        setOnClickListener { onClick() }
+        addView(SahlUi.icon(this@SettingsActivity, iconRes, p.green, 24), SahlUi.lp(dp(24), dp(24), end = dp(14)))
+        val col = LinearLayout(this@SettingsActivity).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(SahlUi.label(this@SettingsActivity, getString(titleRes), p, 15f, bold = true))
+        col.addView(SahlUi.label(this@SettingsActivity, getString(descRes), p, 12.5f, color = p.muted), SahlUi.lp(top = dp(2)))
+        addView(col, SahlUi.lp(0, WRAP_CONTENT, 1f))
+    }
+
+    // ------------------------------------------------------------------ appearance
+
+    private fun langLabel(v: String) = when (v) {
+        "en" -> getString(R.string.lang_en)
+        "ar" -> getString(R.string.lang_ar)
+        else -> getString(R.string.lang_system)
+    }
+
+    private fun themeLabel(v: String) = when (v) {
+        "light" -> getString(R.string.theme_light)
+        "dark" -> getString(R.string.theme_dark)
+        else -> getString(R.string.theme_system)
+    }
+
+    private fun pickLanguage() {
+        val cur = SahlUi.langPref(this)
+        fun set(v: String) { SahlUi.prefs(this).edit().putString("lang", v).apply(); recreate() }
+        SahlUi.optionsSheet(this, getString(R.string.language), listOf(
+            SahlUi.Option(getString(R.string.lang_system), R.drawable.ic_language, cur == "system") { set("system") },
+            SahlUi.Option(getString(R.string.lang_en), R.drawable.ic_language, cur == "en") { set("en") },
+            SahlUi.Option(getString(R.string.lang_ar), R.drawable.ic_language, cur == "ar") { set("ar") },
+        ))
+    }
+
+    private fun pickTheme() {
+        val cur = SahlUi.themePref(this)
+        fun set(v: String) { SahlUi.prefs(this).edit().putString("theme", v).apply(); recreate() }
+        SahlUi.optionsSheet(this, getString(R.string.theme), listOf(
+            SahlUi.Option(getString(R.string.theme_system), R.drawable.ic_sun, cur == "system") { set("system") },
+            SahlUi.Option(getString(R.string.theme_light), R.drawable.ic_sun, cur == "light") { set("light") },
+            SahlUi.Option(getString(R.string.theme_dark), R.drawable.ic_moon, cur == "dark") { set("dark") },
+        ))
+    }
+
+    // ------------------------------------------------------------------ folder sync
+
+    private fun renderSyncCard() {
+        val connected = sync.isConnected
+        syncStatusView.text = getString(if (connected) R.string.sync_status_connected else R.string.sync_status_disconnected)
+        syncStatusView.setTextColor(if (connected) p.green else p.muted)
+
+        syncMetaView.text = when {
+            !connected -> ""
+            sync.lastStatus == FolderSyncManager.Status.NO_ACCESS -> getString(R.string.sync_status_no_access)
+            sync.lastStatus == FolderSyncManager.Status.ERROR -> getString(R.string.sync_status_error)
+            else -> getString(R.string.sync_last_fmt, Fmt.dateTime(this, sync.lastSyncAt), sync.lastFileCount)
+        }
+        syncMetaView.visibility = if (connected) View.VISIBLE else View.GONE
+
+        syncActionsBox.removeAllViews()
+        if (!connected) {
+            syncActionsBox.addView(SahlUi.pillButton(this, getString(R.string.sync_pick_folder), primary = true, p = p) {
+                launchSaf(sync.pickFolderIntent(), REQ_SYNC_FOLDER)
+            }, SahlUi.lp())
+        } else {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(SahlUi.pillButton(this, getString(R.string.sync_now), primary = true, p = p) {
+                sync.syncNow { changed, ok ->
+                    renderSyncCard()
+                    val msg = when {
+                        !ok -> getString(R.string.sync_failed)
+                        changed -> getString(R.string.sync_done_updated)
+                        else -> getString(R.string.sync_done_ok)
+                    }
+                    SahlUi.dialog(this, getString(R.string.section_sync), msg)
+                }
+            }, SahlUi.lp(0, WRAP_CONTENT, 1f, end = dp(8)))
+            row.addView(SahlUi.pillButton(this, getString(R.string.sync_change_folder), primary = false, p = p) {
+                launchSaf(sync.pickFolderIntent(), REQ_SYNC_FOLDER)
+            }, SahlUi.lp(0, WRAP_CONTENT, 1f))
+            syncActionsBox.addView(row, SahlUi.lp(bottom = dp(8)))
+            syncActionsBox.addView(SahlUi.pillButton(this, getString(R.string.sync_disconnect), primary = false, p = p, danger = true) {
+                SahlUi.confirm(this, getString(R.string.sync_disconnect), getString(R.string.sync_disconnect_msg),
+                    getString(R.string.sync_disconnect), danger = true) {
+                    sync.disconnect()
+                    renderSyncCard()
+                }
+            }, SahlUi.lp())
+        }
+        SahlUi.applyFont(syncActionsBox)
+    }
+
+    // ------------------------------------------------------------------ SAF results
+
+    private fun openDocument(req: Int, mimes: Array<String>) {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, mimes)
+        }
+        launchSaf(i, req)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchSaf(intent: Intent, req: Int) {
+        runCatching { startActivityForResult(intent, req) }.onFailure {
+            SahlUi.dialog(this, getString(R.string.settings), it.localizedMessage ?: "SAF unavailable")
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) return
+        when (requestCode) {
+            REQ_SYNC_FOLDER -> {
+                if (sync.onFolderPicked(uri)) {
+                    renderSyncCard()
+                    sync.syncNow { _, _ -> renderSyncCard() }
+                }
+            }
+            REQ_TICKTICK_CSV -> importTickTick(uri)
+            REQ_EXPORT_BACKUP -> exportBackup(uri)
+            REQ_IMPORT_BACKUP -> prepareImportBackup(uri)
+        }
+    }
+
+    private fun readUriText(uri: Uri): String {
+        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Cannot open file")
+        if (bytes.size.toLong() > TasksBackup.MAX_BYTES) throw IllegalStateException("File too large")
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    private fun importTickTick(uri: Uri) {
+        repo.io({ db ->
+            val csv = readUriText(uri)
+            val res = TickTickImporter.import(csv, db.lists(), now = repo.stamp())
+            db.applyAll(res.newLists, res.tasks, res.checklistItems)
+            res
+        }, { res ->
+            repo.localChangeListener?.invoke()
+            SahlUi.dialog(this, getString(R.string.import_ticktick),
+                getString(R.string.import_ticktick_done, res.tasks.size, res.checklistItems.size, res.newLists.size))
+        }, { err ->
+            SahlUi.dialog(this, getString(R.string.import_ticktick),
+                getString(R.string.import_ticktick_failed, err.message ?: ""))
+        })
+    }
+
+    private fun exportBackup(uri: Uri) {
+        val devId = sync.deviceId
+        repo.io({ db ->
+            val json = TasksBackup.export(db.snapshot(devId, System.currentTimeMillis()))
+            contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                ?: throw IllegalStateException("Cannot write file")
+        }, {
+            SahlUi.dialog(this, getString(R.string.export_backup), getString(R.string.export_backup_done))
+        }, {
+            SahlUi.dialog(this, getString(R.string.export_backup), getString(R.string.export_backup_failed))
+        })
+    }
+
+    private fun prepareImportBackup(uri: Uri) {
+        repo.io({ _ ->
+            val parsed = TasksBackup.parse(readUriText(uri))
+            parsed to TasksBackup.summary(parsed)
+        }, { (parsed, sum) ->
+            SahlUi.confirm(
+                this,
+                getString(R.string.import_backup_confirm_title),
+                getString(R.string.import_backup_confirm_msg, sum.lists, sum.tasks, sum.checklistItems),
+                getString(R.string.restore),
+                danger = true,
+            ) {
+                val devId = sync.deviceId
+                repo.write({ db ->
+                    val current = db.snapshot(devId, System.currentTimeMillis())
+                    val plan = TasksBackup.restorePlan(parsed, current, repo.stamp())
+                    db.applyAll(plan.lists, plan.tasks, plan.checklistItems)
+                }, {
+                    SahlUi.dialog(this, getString(R.string.import_backup), getString(R.string.import_backup_done))
+                })
+            }
+        }, { err ->
+            SahlUi.dialog(this, getString(R.string.import_backup),
+                getString(R.string.import_backup_failed, err.message ?: ""))
+        })
+    }
+}
