@@ -10,6 +10,16 @@ import java.time.ZoneOffset
 
 class TickTickImporterTest {
 
+    @Test fun importsRepresentableRepeatRulesAndRejectsUnsupportedParts() {
+        assertEquals("DAILY:1", TickTickImporter.parseRepeat("RRULE:FREQ=DAILY"))
+        assertEquals("WEEKLY:2:MON,WED", TickTickImporter.parseRepeat("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE"))
+        assertEquals("MONTHLY:3", TickTickImporter.parseRepeat("RRULE:FREQ=MONTHLY;INTERVAL=3"))
+        assertEquals("YEARLY:1", TickTickImporter.parseRepeat("RRULE:FREQ=YEARLY"))
+        assertEquals("", TickTickImporter.parseRepeat("RRULE:FREQ=DAILY;COUNT=4"))
+        val csv = "List Name,Title,Repeat\nInbox,Example,\"RRULE:FREQ=WEEKLY;BYDAY=MO,WE\""
+        assertEquals("WEEKLY:1:MON,WED", TickTickImporter.import(csv, emptyList()).tasks.single().recurrenceRule)
+    }
+
     private val sampleTickTickCsv = buildString {
         appendLine("\"Date: 2026-12-01+0000\"")
         appendLine("\"Version: 7.1\"")
