@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">سهل للمهام</string>
+
+    <!-- Common -->
+    <string name="ok">حسنًا</string>
+    <string name="cancel">إلغاء</string>
+    <string name="save">حفظ</string>
+    <string name="delete">حذف</string>
+    <string name="rename">إعادة تسمية</string>
+    <string name="restore">استعادة</string>
+    <string name="undo">تراجع</string>
+    <string name="clear">مسح</string>
+    <string name="close">إغلاق</string>
+    <string name="back">رجوع</string>
+    <string name="more">المزيد</string>
+    <string name="none">بدون</string>
+    <string name="never">أبدًا</string>
+    <string name="today">اليوم</string>
+    <string name="tomorrow">غدًا</string>
+    <string name="yesterday">أمس</string>
+    <string name="next_week">الأسبوع القادم</string>
+    <string name="pick_date">اختر تاريخًا…</string>
+    <string name="pick_time">تحديد الوقت…</string>
+    <string name="no_date">بدون تاريخ</string>
+    <string name="no_time">بدون وقت</string>
+    <string name="overdue">متأخرة</string>
+
+    <!-- Smart views & navigation -->
+    <string name="menu">القائمة</string>
+    <string name="view_inbox">صندوق الوارد</string>
+    <string name="view_today">اليوم</string>
+    <string name="view_next7">الأيام الـ 7 القادمة</string>
+    <string name="view_all">كل النشطة</string>
+    <string name="view_completed">المكتملة</string>
+    <string name="view_trash">سلة المهملات</string>
+    <string name="section_lists">القوائم</string>
+    <string name="new_list">قائمة جديدة</string>
+    <string name="edit_list">تعديل القائمة</string>
+    <string name="list_name_hint">اسم القائمة</string>
+    <string name="list_color">لون القائمة</string>
+    <string name="delete_list">حذف القائمة</string>
+    <string name="delete_list_msg">حذف "%1$s"؟ ستنتقل مهامها إلى سلة المهملات ويمكن استعادتها إلى صندوق الوارد.</string>
+    <string name="empty_trash">إفراغ السلة</string>
+    <string name="empty_trash_msg">حذف جميع المهام في سلة المهملات نهائيًا؟ سيُزال ذلك من الأجهزة المتزامنة أيضًا.</string>
+    <string name="delete_forever">حذف نهائي</string>
+    <string name="delete_forever_msg">حذف هذه المهمة نهائيًا؟ لا يمكن التراجع عن ذلك.</string>
+
+    <!-- Search & sort -->
+    <string name="search">بحث</string>
+    <string name="search_hint">ابحث في المهام والملاحظات والوسوم…</string>
+    <string name="sort">ترتيب</string>
+    <string name="sort_due">تاريخ الاستحقاق</string>
+    <string name="sort_priority">الأولوية</string>
+    <string name="sort_manual">ترتيب يدوي</string>
+
+    <!-- Quick add & task list -->
+    <string name="quick_add_hint">أضف مهمة…</string>
+    <string name="add_task">إضافة مهمة</string>
+    <string name="choose_list">اختر القائمة</string>
+    <string name="choose_date">تاريخ الاستحقاق</string>
+    <string name="choose_priority">الأولوية</string>
+    <string name="priority_none">بدون</string>
+    <string name="priority_low">منخفضة</string>
+    <string name="priority_medium">متوسطة</string>
+    <string name="priority_high">عالية</string>
+    <string name="empty_view_title">كل شيء منجز</string>
+    <string name="empty_view_sub">لا توجد مهام هنا بعد. أضف مهمة من الأسفل.</string>
+    <string name="empty_search_sub">لا توجد مهام تطابق بحثك.</string>
+    <string name="empty_trash_sub">سلة المهملات فارغة.</string>
+    <string name="empty_completed_sub">لا توجد مهام مكتملة بعد.</string>
+    <string name="task_completed_msg">تم إكمال المهمة</string>
+    <string name="task_reopened_msg">تمت إعادة فتح المهمة</string>
+    <string name="task_trashed_msg">نُقلت إلى سلة المهملات</string>
+    <string name="task_restored_msg">تمت الاستعادة من السلة</string>
+    <string name="checklist_progress_fmt">%1$d / %2$d</string>
+
+    <!-- Task detail -->
+    <string name="task_detail_title">المهمة</string>
+    <string name="task_title_hint">عنوان المهمة</string>
+    <string name="task_notes_hint">ملاحظات…</string>
+    <string name="tags_label">الوسوم</string>
+    <string name="tags_hint">عمل، مشاوير، منزل</string>
+    <string name="checklist_section">قائمة التحقق</string>
+    <string name="checklist_add_hint">أضف عنصرًا جديدًا…</string>
+    <string name="checklist_add">إضافة عنصر</string>
+    <string name="move_up">تحريك للأعلى</string>
+    <string name="move_down">تحريك للأسفل</string>
+    <string name="remove_item">حذف العنصر</string>
+    <string name="move_to_trash">نقل إلى السلة</string>
+    <string name="mark_complete">تحديد كمكتملة</string>
+    <string name="mark_active">إعادة تنشيط</string>
+
+    <!-- Settings -->
+    <string name="settings">الإعدادات</string>
+    <string name="section_appearance">المظهر واللغة</string>
+    <string name="language">اللغة</string>
+    <string name="lang_system">لغة النظام</string>
+    <string name="lang_en">English</string>
+    <string name="lang_ar">العربية</string>
+    <string name="theme">المظهر</string>
+    <string name="theme_system">مظهر النظام</string>
+    <string name="theme_light">فاتح</string>
+    <string name="theme_dark">داكن</string>
+
+    <!-- Folder sync -->
+    <string name="section_sync">مزامنة المجلد</string>
+    <string name="sync_desc">اختر مجلدًا مشتركًا (مثل المجلد الذي يتابعه سهل للمزامنة). يكتب كل جهاز ملفه الخاص فقط ويدمج تغييرات الجميع بأمان.</string>
+    <string name="sync_pick_folder">اختيار مجلد المزامنة</string>
+    <string name="sync_change_folder">تغيير مجلد المزامنة</string>
+    <string name="sync_now">مزامنة الآن</string>
+    <string name="sync_disconnect">فصل المجلد</string>
+    <string name="sync_disconnect_msg">إيقاف المزامنة مع هذا المجلد؟ ستبقى مهامك المحلية كما هي.</string>
+    <string name="sync_device_id">معرّف الجهاز: %1$s</string>
+    <string name="sync_status_connected">متصل</string>
+    <string name="sync_status_disconnected">غير متصل</string>
+    <string name="sync_last_fmt">آخر مزامنة: %1$s (%2$d ملفات)</string>
+    <string name="sync_status_error">حدث خطأ في آخر مزامنة</string>
+    <string name="sync_status_no_access">فُقد الوصول للمجلد — يرجى اختياره مجددًا</string>
+    <string name="sync_done_updated">تمت المزامنة — دُمجت التحديثات</string>
+    <string name="sync_done_ok">تمت المزامنة — كل شيء محدّث</string>
+    <string name="sync_failed">فشلت المزامنة</string>
+
+    <!-- Import & Backup -->
+    <string name="section_data">الاستيراد والنسخ الاحتياطي</string>
+    <string name="import_ticktick">استيراد من TickTick (CSV)</string>
+    <string name="import_ticktick_desc">يستورد القوائم والمهام والملاحظات والأولويات وتواريخ الاستحقاق والوسوم وقوائم التحقق والمهام الفرعية من ملف نسخ TickTick الاحتياطي.</string>
+    <string name="import_ticktick_done">تم استيراد %1$d مهمة، %2$d عنصر تحقق، و%3$d قائمة جديدة.</string>
+    <string name="import_ticktick_failed">تعذّر استيراد ملف CSV: %1$s</string>
+    <string name="export_backup">تصدير نسخة احتياطية (JSON)</string>
+    <string name="export_backup_desc">حفظ جميع القوائم والمهام وقوائم التحقق في ملف JSON.</string>
+    <string name="export_backup_done">تم حفظ النسخة الاحتياطية</string>
+    <string name="export_backup_failed">تعذّر حفظ النسخة الاحتياطية</string>
+    <string name="import_backup">استيراد نسخة احتياطية (JSON)</string>
+    <string name="import_backup_desc">الاستعادة من نسخة احتياطية لـ سهل للمهام بصيغة JSON.</string>
+    <string name="import_backup_confirm_title">استعادة النسخة الاحتياطية؟</string>
+    <string name="import_backup_confirm_msg">سيستبدل هذا بياناتك الحالية بـ %1$d قائمة، %2$d مهمة، و%3$d عنصر تحقق من هذه النسخة.</string>
+    <string name="import_backup_done">تمت استعادة النسخة الاحتياطية</string>
+    <string name="import_backup_failed">ملف نسخة احتياطية غير صالح: %1$s</string>
+</resources>

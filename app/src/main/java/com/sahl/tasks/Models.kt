@@ -1,0 +1,124 @@
+package com.sahl.tasks
+
+import java.util.UUID
+
+/**
+ * Plain data model shared by the SQLite layer, the folder-sync engine, the TickTick importer and the
+ * JSON backup. Every record carries sync metadata: `updatedAt` (epoch millis, last local write) and
+ * `deletedAt` (> 0 = tombstone that must propagate to other devices and never be resurrected).
+ */
+data class TaskList(
+    val id: String,
+    val name: String,
+    val colorHex: String = DEFAULT_LIST_COLOR,
+    val sortOrder: Long = 0,
+    val updatedAt: Long = 0,
+    val deletedAt: Long = 0,
+)
+
+data class Task(
+    val id: String,
+    /** null = Inbox. */
+    val listId: String? = null,
+    val title: String,
+    val notes: String = "",
+    val dueDateEpochDay: Long? = null,
+    /** Minutes after midnight (0..1439); only meaningful with a due date. */
+    val dueTimeMin: Int? = null,
+    /** 0 none, 1 low, 2 medium, 3 high. */
+    val priority: Int = 0,
+    val isCompleted: Boolean = false,
+    val completedAt: Long = 0,
+    val sortOrder: Long = 0,
+    val tagsCsv: String = "",
+    val createdAt: Long = 0,
+    val updatedAt: Long = 0,
+    val deletedAt: Long = 0,
+    /** > 0 while the task sits in Trash (restorable); deletedAt is the permanent tombstone. */
+    val trashedAt: Long = 0,
+) {
+    val tags: List<String> get() = Tags.split(tagsCsv)
+}
+
+data class ChecklistItem(
+    val id: String,
+    val taskId: String,
+    val text: String,
+    val isDone: Boolean = false,
+    val sortOrder: Long = 0,
+    val updatedAt: Long = 0,
+    val deletedAt: Long = 0,
+)
+
+/** Complete data set (tombstones included) — the unit of folder sync and JSON backup. */
+data class Snapshot(
+    val deviceId: String,
+    val exportedAt: Long,
+    val lists: List<TaskList>,
+    val tasks: List<Task>,
+    val checklistItems: List<ChecklistItem>,
+    val schemaVersion: Int = SCHEMA_VERSION,
+    val appId: String = APP_ID,
+) {
+    companion object {
+        const val SCHEMA_VERSION = 1
+        const val APP_ID = "com.sahl.tasks"
+    }
+}
+
+/** Built-in smart views shown above the user's lists. */
+enum class SmartView { INBOX, TODAY, NEXT7, ALL, COMPLETED, TRASH, LIST }
+
+enum class SortMode { DUE, PRIORITY, MANUAL }
+
+const val DEFAULT_LIST_COLOR = "#1E8A70"
+
+/** Palette offered when creating/editing a list (emerald, gold and calm companions). */
+val LIST_COLORS = listOf("#1E8A70", "#0B5D4B", "#D4AF37", "#3A7BD5", "#8E5BD0", "#D0645B", "#E39B3B", "#5F7A8A")
+
+object Ids {
+    fun uuid(): String = UUID.randomUUID().toString()
+}
+
+object Tags {
+    fun split(csv: String): List<String> =
+        csv.split(',').map { it.trim().removePrefix("#").trim() }.filter { it.isNotEmpty() }.distinct()
+
+    fun join(tags: List<String>): String = split(tags.joinToString(",")).joinToString(",")
+}
+
+/** Pure filtering/sorting rules for the smart views (unit-testable, used by the repository). */
+object TaskRules {
+    fun isVisibleIn(t: Task, view: SmartView, listId: String?, today: Long): Boolean {
+        if (t.deletedAt > 0) return false
+        if (view == SmartView.TRASH) return t.trashedAt > 0
+        if (t.trashedAt > 0) return false
+        return when (view) {
+            SmartView.COMPLETED -> t.isCompleted
+            SmartView.INBOX -> !t.isCompleted && t.listId == null
+            SmartView.TODAY -> !t.isCompleted && t.dueDateEpochDay != null && t.dueDateEpochDay <= today
+            SmartView.NEXT7 -> !t.isCompleted && t.dueDateEpochDay != null && t.dueDateEpochDay <= today + 6
+            SmartView.ALL -> !t.isCompleted
+            SmartView.LIST -> !t.isCompleted && t.listId == listId
+            SmartView.TRASH -> false
+        }
+    }
+
+    fun matches(t: Task, query: String): Boolean {
+        val q = query.trim()
+        if (q.isEmpty()) return true
+        return t.title.contains(q, true) || t.notes.contains(q, true) || t.tagsCsv.contains(q.removePrefix("#"), true)
+    }
+
+    fun sort(tasks: List<Task>, mode: SortMode, view: SmartView): List<Task> {
+        if (view == SmartView.COMPLETED) return tasks.sortedByDescending { it.completedAt }
+        if (view == SmartView.TRASH) return tasks.sortedByDescending { it.trashedAt }
+        val due = compareBy<Task>({ it.dueDateEpochDay ?: Long.MAX_VALUE }, { it.dueTimeMin ?: Int.MAX_VALUE })
+        val cmp = when (mode) {
+            SortMode.DUE -> due.thenByDescending { it.priority }.thenBy { it.sortOrder }
+            SortMode.PRIORITY -> compareByDescending<Task> { it.priority }.then(due).thenBy { it.sortOrder }
+            SortMode.MANUAL -> compareBy<Task> { it.sortOrder }.thenBy { it.createdAt }
+        }
+        return tasks.sortedWith(cmp)
+    }
+}
