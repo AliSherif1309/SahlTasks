@@ -20,8 +20,8 @@
     <string name="tomorrow">غدًا</string>
     <string name="yesterday">أمس</string>
     <string name="next_week">الأسبوع القادم</string>
-    <string name="pick_date">اختر تاريخًا…</string>
-    <string name="pick_time">تحديد الوقت…</string>
+    <string name="pick_date">اختر تاريخًا...</string>
+    <string name="pick_time">تحديد الوقت...</string>
     <string name="no_date">بدون تاريخ</string>
     <string name="no_time">بدون وقت</string>
     <string name="overdue">متأخرة</string>
@@ -48,14 +48,14 @@
 
     <!-- Search & sort -->
     <string name="search">بحث</string>
-    <string name="search_hint">ابحث في المهام والملاحظات والوسوم…</string>
+    <string name="search_hint">ابحث في المهام والملاحظات والوسوم...</string>
     <string name="sort">ترتيب</string>
     <string name="sort_due">تاريخ الاستحقاق</string>
     <string name="sort_priority">الأولوية</string>
     <string name="sort_manual">ترتيب يدوي</string>
 
     <!-- Quick add & task list -->
-    <string name="quick_add_hint">أضف مهمة…</string>
+    <string name="quick_add_hint">أضف مهمة...</string>
     <string name="add_task">إضافة مهمة</string>
     <string name="choose_list">اختر القائمة</string>
     <string name="choose_date">تاريخ الاستحقاق</string>
@@ -78,11 +78,11 @@
     <!-- Task detail -->
     <string name="task_detail_title">المهمة</string>
     <string name="task_title_hint">عنوان المهمة</string>
-    <string name="task_notes_hint">ملاحظات…</string>
+    <string name="task_notes_hint">ملاحظات...</string>
     <string name="tags_label">الوسوم</string>
     <string name="tags_hint">عمل، مشاوير، منزل</string>
     <string name="checklist_section">قائمة التحقق</string>
-    <string name="checklist_add_hint">أضف عنصرًا جديدًا…</string>
+    <string name="checklist_add_hint">أضف عنصرًا جديدًا...</string>
     <string name="checklist_add">إضافة عنصر</string>
     <string name="move_up">تحريك للأعلى</string>
     <string name="move_down">تحريك للأسفل</string>
@@ -116,9 +116,9 @@
     <string name="sync_status_disconnected">غير متصل</string>
     <string name="sync_last_fmt">آخر مزامنة: %1$s (%2$d ملفات)</string>
     <string name="sync_status_error">حدث خطأ في آخر مزامنة</string>
-    <string name="sync_status_no_access">فُقد الوصول للمجلد — يرجى اختياره مجددًا</string>
-    <string name="sync_done_updated">تمت المزامنة — دُمجت التحديثات</string>
-    <string name="sync_done_ok">تمت المزامنة — كل شيء محدّث</string>
+    <string name="sync_status_no_access">فُقد الوصول للمجلد. يرجى اختياره مجددًا</string>
+    <string name="sync_done_updated">تمت المزامنة. دُمجت التحديثات</string>
+    <string name="sync_done_ok">تمت المزامنة. كل شيء محدّث</string>
     <string name="sync_failed">فشلت المزامنة</string>
 
     <!-- Import & Backup -->
@@ -137,4 +137,54 @@
     <string name="import_backup_confirm_msg">سيستبدل هذا بياناتك الحالية بـ %1$d قائمة، %2$d مهمة، و%3$d عنصر تحقق من هذه النسخة.</string>
     <string name="import_backup_done">تمت استعادة النسخة الاحتياطية</string>
     <string name="import_backup_failed">ملف نسخة احتياطية غير صالح: %1$s</string>
+
+    <string name="reminder">تذكير</string>
+    <string name="reminder_channel">تذكيرات المهام</string>
+    <string name="reminder_at_due">عند الموعد</string>
+    <string name="reminder_minutes">قبل الموعد بـ %1$s د</string>
+    <string name="snooze_15">تأجيل ١٥ دقيقة</string>
+    <string name="snooze_60">تأجيل ساعة</string>
+    <string name="recurrence">التكرار</string>
+    <string name="repeat_daily">يوميًا</string>
+    <string name="repeat_weekly">أسبوعيًا</string>
+    <string name="repeat_monthly">شهريًا</string>
+    <string name="repeat_yearly">سنويًا</string>
+    <string name="repeat_hijri_monthly">شهريًا هجريًا</string>
+    <string name="repeat_hijri_yearly">سنويًا هجريًا</string>
+    <string name="repeat_after_complete">بعد الإكمال</string>
+    <string name="repeat_interval">التكرار كل</string>
+    <string name="repeat_invalid_interval">أدخل رقمًا من ١ إلى ٩٩٩٩.</string>
+    <string name="repeat_days">أيام</string>
+    <string name="repeat_weeks">أسابيع</string>
+    <string name="repeat_months">أشهر</string>
+    <string name="repeat_white_days">الأيام البيض (١٣ و١٤ و١٥)</string>
+    <string name="prayer_anchor">وقت الصلاة</string>
+    <string name="prayer_offset">الفاصل بعد وقت الصلاة</string>
+    <string name="prayer_at_time">عند وقت الصلاة</string>
+    <string name="prayer_minutes_after">بعد الصلاة بـ %1$s د</string>
+    <string name="prayer_unavailable">الربط اختياري. ثبّت إصدارًا متوافقًا من سهل أذان لاستخدامه.</string>
+    <string name="prayer_fajr">الفجر</string>
+    <string name="prayer_dhuhr">الظهر</string>
+    <string name="prayer_asr">العصر</string>
+    <string name="prayer_maghrib">المغرب</string>
+    <string name="prayer_isha">العشاء</string>
+    <string name="widget_pending">المهام المتبقية: %1$s</string>
+    <string name="widget_empty">لا توجد مهام مستحقة</string>
+    <string name="widget_quick_add">إضافة سريعة</string>
+    <string name="widget_refresh">تحديث</string>
+    <string name="widget_checklist">%1$s / %2$s</string>
+    <string name="widget_complete_task">إكمال %1$s</string>
+    <string name="health_title">الإعداد والأذونات</string>
+    <string name="health_desc">تحقق من التذكيرات والعمل في الخلفية والتطبيقات المرتبطة.</string>
+    <string name="health_ready">جاهز</string>
+    <string name="health_setup">إعداد</string>
+    <string name="health_unrestricted">بلا قيود</string>
+    <string name="health_optional">اختياري</string>
+    <string name="health_fix">إصلاح</string>
+    <string name="health_notifications">الإشعارات</string>
+    <string name="health_exact_alarms">التنبيهات الدقيقة</string>
+    <string name="health_background">البطارية والعمل في الخلفية</string>
+    <string name="health_background_hint">على أجهزة هونر والأجهزة المشابهة، اسمح بالتشغيل التلقائي والعمل في الخلفية لسهل مهام من إعدادات البطارية.</string>
+    <string name="health_adhan">ربط سهل أذان</string>
+    <string name="repeat_invalid_date">اختر تاريخًا ضمن نطاق التقويم الهجري المدعوم.</string>
 </resources>

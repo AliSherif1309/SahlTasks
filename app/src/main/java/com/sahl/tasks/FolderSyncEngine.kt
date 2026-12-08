@@ -52,6 +52,9 @@ object FolderSyncEngine {
         put("priority", t.priority); put("isCompleted", t.isCompleted); put("completedAt", t.completedAt)
         put("sortOrder", t.sortOrder); put("tagsCsv", t.tagsCsv); put("createdAt", t.createdAt)
         put("updatedAt", t.updatedAt); put("deletedAt", t.deletedAt); put("trashedAt", t.trashedAt)
+        put("reminderOffsetMin", t.reminderOffsetMin)
+        put("recurrenceRule", t.recurrenceRule)
+        put("prayerAnchor", t.prayerAnchor)
     }
 
     fun itemJson(i: ChecklistItem) = JSONObject().apply {
@@ -68,7 +71,7 @@ object FolderSyncEngine {
         val appId = o.optString("appId")
         if (appId != Snapshot.APP_ID) throw InvalidSnapshot("Wrong appId: $appId")
         val schema = o.optInt("schemaVersion", -1)
-        if (schema != Snapshot.SCHEMA_VERSION) throw InvalidSnapshot("Unsupported schemaVersion: $schema")
+        if (schema !in 1..Snapshot.SCHEMA_VERSION) throw InvalidSnapshot("Unsupported schemaVersion: $schema")
         try {
             val lists = o.getJSONArray("lists").objects().map { j ->
                 TaskList(
@@ -85,6 +88,9 @@ object FolderSyncEngine {
                     completedAt = j.optLong("completedAt"), sortOrder = j.optLong("sortOrder"), tagsCsv = j.optString("tagsCsv", ""),
                     createdAt = j.optLong("createdAt"), updatedAt = j.getLong("updatedAt"), deletedAt = j.optLong("deletedAt"),
                     trashedAt = j.optLong("trashedAt"),
+                    reminderOffsetMin = j.optInt("reminderOffsetMin", -1).takeIf { it in setOf(-1, 0, 10, 30, 60) } ?: -1,
+                    recurrenceRule = j.optNullableString("recurrenceRule").orEmpty(),
+                    prayerAnchor = j.optNullableString("prayerAnchor").orEmpty(),
                 )
             }
             val items = o.getJSONArray("checklistItems").objects().map { j ->
@@ -158,7 +164,7 @@ object FolderSyncEngine {
      * device's own stale file). Order of [remotes] never affects the result.
      */
     fun merge(local: Snapshot, remotes: List<Snapshot>, now: Long = System.currentTimeMillis()): MergeResult {
-        val valid = remotes.filter { it.appId == Snapshot.APP_ID && it.schemaVersion == Snapshot.SCHEMA_VERSION }
+        val valid = remotes.filter { it.appId == Snapshot.APP_ID && it.schemaVersion in 1..Snapshot.SCHEMA_VERSION }
         val (lists, cl) = mergeKind(local.lists, local.deviceId, valid, { it.lists }, { it.id }, { it.updatedAt }, { it.deletedAt },
             { listJson(it).toString() })
         val (tasks, ct) = mergeKind(local.tasks, local.deviceId, valid, { it.tasks }, { it.id }, { it.updatedAt }, { it.deletedAt },

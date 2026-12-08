@@ -54,8 +54,6 @@ class FolderSyncManager private constructor(private val app: Context) {
     val lastStatus: Status get() = runCatching { Status.valueOf(prefs.getString("last_status", "NEVER")!!) }.getOrDefault(Status.NEVER)
     val lastFileCount: Int get() = prefs.getInt("last_files", 0)
 
-    init { repo.localChangeListener = { scheduleExport() } }
-
     fun pickFolderIntent(): Intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
             Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
@@ -105,7 +103,10 @@ class FolderSyncManager private constructor(private val app: Context) {
             }
             val local = db.snapshot(id, System.currentTimeMillis())
             val result = FolderSyncEngine.merge(local, remotes)
-            if (result.changed) db.applyAll(result.changedLists, result.changedTasks, result.changedItems)
+            if (result.changed) {
+                db.applyAll(result.changedLists, result.changedTasks, result.changedItems)
+                repo.refreshSurfaces(db)
+            }
             val wrote = writeOwnFile(tree, FolderSyncEngine.toJson(result.merged))
             Triple(result.changed, if (wrote) Status.OK else Status.ERROR, remotes.size)
         }, { (changed, status, count) ->

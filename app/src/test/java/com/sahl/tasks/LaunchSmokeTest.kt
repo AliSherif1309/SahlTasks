@@ -1,7 +1,13 @@
 package com.sahl.tasks
 
+import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.TextView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -10,8 +16,12 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 class LaunchSmokeTest {
@@ -97,5 +107,104 @@ class LaunchSmokeTest {
         val enKeys = keyRe.findAll(enFile.readText()).map { it.groupValues[1] }.toSet()
         val arKeys = keyRe.findAll(arFile.readText()).map { it.groupValues[1] }.toSet()
         assertEquals("EN/AR strings.xml keys must match 100%", enKeys, arKeys)
+    }
+
+    @Test @Config(sdk = [34])
+    fun widgetQuickAddFocusesTheTaskField() {
+        val app = RuntimeEnvironment.getApplication()
+        val intent = Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_QUICK_ADD, true)
+        val ctrl = Robolectric.buildActivity(MainActivity::class.java, intent).setup()
+        drainRepository()
+        val activity = ctrl.get()
+        val input = descendants(activity.window.decorView).filterIsInstance<EditText>()
+            .single { it.hint == activity.getString(R.string.quick_add_hint) }
+        assertTrue(input.hasFocus())
+        ctrl.pause().stop().destroy()
+    }
+
+    @Test @Config(sdk = [34])
+    fun opensTaskReminderAndRecurrencePickers() {
+        val app = RuntimeEnvironment.getApplication()
+        val id = Ids.uuid()
+        TaskRepo.get(app).db.upsert(Task(id, title = "Schedule", dueDateEpochDay = Fmt.today() + 1))
+        val intent = Intent(app, TaskDetailActivity::class.java).putExtra(TaskDetailActivity.EXTRA_TASK_ID, id)
+        val ctrl = Robolectric.buildActivity(TaskDetailActivity::class.java, intent).setup()
+        drainRepository()
+        val activity = ctrl.get()
+        for ((chip, item) in listOf(R.string.reminder to R.string.reminder_at_due, R.string.recurrence to R.string.repeat_hijri_monthly)) {
+            clickLabel(activity.window.decorView, activity.getString(chip))
+            val dialog = ShadowDialog.getLatestDialog()
+            assertTrue(dialog.isShowing)
+            assertTrue(descendants(requireNotNull(dialog.window).decorView).filterIsInstance<TextView>()
+                .any { it.text == activity.getString(item) })
+            dialog.dismiss()
+        }
+        ctrl.pause().stop().destroy()
+    }
+
+    @Test @Config(sdk = [34])
+    fun opensSetupSheetWithSingleLineStatusPillsInBothLanguages() {
+        val app = RuntimeEnvironment.getApplication()
+        for (lang in listOf("en", "ar")) {
+            SahlUi.prefs(app).edit().putString("lang", lang).commit()
+            val ctrl = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+            val activity = ctrl.get()
+            clickLabel(activity.window.decorView, activity.getString(R.string.health_title))
+            drainRepository()
+            val dialog = ShadowDialog.getLatestDialog()
+            assertTrue(dialog.isShowing)
+            val pills = descendants(requireNotNull(dialog.window).decorView).filterIsInstance<TextView>()
+                .filter { it.text == activity.getString(R.string.health_optional) }.toList()
+            assertEquals(2, pills.size)
+            pills.forEach { pill ->
+                assertEquals(1, pill.maxLines)
+                assertEquals(null, pill.ellipsize)
+                assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, pill.layoutParams.width)
+            }
+            dialog.dismiss()
+            ctrl.pause().stop().destroy()
+        }
+    }
+
+    @Test @Config(sdk = [34])
+    fun updatesTheWidgetAndSuppliesTodayAndOverdueRows() {
+        val app = RuntimeEnvironment.getApplication()
+        val db = TaskRepo.get(app).db
+        db.upsert(Task("today", title = "Today task", dueDateEpochDay = Fmt.today(), dueTimeMin = 570))
+        db.upsert(Task("overdue", title = "Overdue task", dueDateEpochDay = Fmt.today() - 1))
+        db.upsert(Task("future", title = "Future task", dueDateEpochDay = Fmt.today() + 1))
+        db.upsert(Task("done", title = "Completed task", dueDateEpochDay = Fmt.today(), isCompleted = true))
+        val manager = AppWidgetManager.getInstance(app)
+        val shadow = shadowOf(manager)
+        val id = shadow.createWidget(TasksWidgetProvider::class.java, R.layout.widget_tasks)
+        TasksWidgetProvider().onUpdate(app, manager, intArrayOf(id))
+        drainRepository()
+        val widget = shadow.getViewFor(id)
+        assertEquals(app.getString(R.string.widget_pending, "2"), widget.findViewById<TextView>(R.id.widget_count).text.toString())
+        val service = Robolectric.buildService(TasksWidgetService::class.java).create()
+        val factory = service.get().onGetViewFactory(Intent())
+        factory.onDataSetChanged()
+        assertEquals(2, factory.getCount())
+        assertNotNull(factory.getViewAt(0))
+        factory.onDestroy()
+        service.destroy()
+    }
+
+    private fun descendants(view: View): Sequence<View> = sequence {
+        yield(view)
+        if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(descendants(view.getChildAt(i)))
+    }
+
+    private fun clickLabel(root: View, label: String) {
+        val text = descendants(root).filterIsInstance<TextView>().first { it.text == label }
+        val click = generateSequence<View>(text) { it.parent as? View }.first { it.isClickable }
+        assertTrue(click.performClick())
+    }
+
+    private fun drainRepository() {
+        val latch = CountDownLatch(1)
+        TaskRepo.get(RuntimeEnvironment.getApplication()).io({ latch.countDown() })
+        assertTrue(latch.await(10, TimeUnit.SECONDS))
+        shadowOf(Looper.getMainLooper()).idle()
     }
 }

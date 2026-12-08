@@ -28,6 +28,7 @@ class SettingsActivity : SahlActivity() {
 
     private lateinit var repo: TaskRepo
     private lateinit var sync: FolderSyncManager
+    private lateinit var toolsHub: TasksToolsHub
 
     private lateinit var syncStatusView: TextView
     private lateinit var syncMetaView: TextView
@@ -38,6 +39,7 @@ class SettingsActivity : SahlActivity() {
         super.onCreate(savedInstanceState)
         repo = TaskRepo.get(this)
         sync = FolderSyncManager.get(this)
+        toolsHub = TasksToolsHub(this, sync) { launchSaf(sync.pickFolderIntent(), REQ_SYNC_FOLDER) }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -60,6 +62,10 @@ class SettingsActivity : SahlActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(6), dp(14), dp(28))
         }
+
+        val setupCard = SahlUi.card(this, p, padDp = 8)
+        setupCard.addView(actionItem(R.drawable.ic_settings, R.string.health_title, R.string.health_desc) { toolsHub.show() })
+        body.addView(setupCard, SahlUi.lp(bottom = dp(16)))
 
         // ---- Appearance & Language ----
         body.addView(sectionHeader(R.string.section_appearance))
@@ -120,6 +126,20 @@ class SettingsActivity : SahlActivity() {
         root.addView(scroll, SahlUi.lp(MATCH_PARENT, 0, 1f))
         setRoot(root)
         renderSyncCard()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        toolsHub.refresh()
+        TaskScheduler.requestRefresh(this)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == TasksToolsHub.NOTIFICATION_REQUEST) {
+            toolsHub.refresh()
+            TaskScheduler.requestRefresh(this)
+        }
     }
 
     private fun sectionHeader(res: Int) = SahlUi.label(this, getString(res), p, 13.5f, bold = true, color = p.green).apply {
@@ -249,6 +269,7 @@ class SettingsActivity : SahlActivity() {
             REQ_SYNC_FOLDER -> {
                 if (sync.onFolderPicked(uri)) {
                     renderSyncCard()
+                    toolsHub.refresh()
                     sync.syncNow { _, _ -> renderSyncCard() }
                 }
             }
@@ -270,9 +291,10 @@ class SettingsActivity : SahlActivity() {
             val csv = readUriText(uri)
             val res = TickTickImporter.import(csv, db.lists(), now = repo.stamp())
             db.applyAll(res.newLists, res.tasks, res.checklistItems)
+            repo.refreshSurfaces(db)
             res
         }, { res ->
-            repo.localChangeListener?.invoke()
+            sync.scheduleExport()
             SahlUi.dialog(this, getString(R.string.import_ticktick),
                 getString(R.string.import_ticktick_done, res.tasks.size, res.checklistItems.size, res.newLists.size))
         }, { err ->

@@ -36,6 +36,9 @@ data class Task(
     val deletedAt: Long = 0,
     /** > 0 while the task sits in Trash (restorable); deletedAt is the permanent tombstone. */
     val trashedAt: Long = 0,
+    val reminderOffsetMin: Int = -1,
+    val recurrenceRule: String = "",
+    val prayerAnchor: String = "",
 ) {
     val tags: List<String> get() = Tags.split(tagsCsv)
 }
@@ -61,7 +64,7 @@ data class Snapshot(
     val appId: String = APP_ID,
 ) {
     companion object {
-        const val SCHEMA_VERSION = 1
+        const val SCHEMA_VERSION = 2
         const val APP_ID = "com.sahl.tasks"
     }
 }
