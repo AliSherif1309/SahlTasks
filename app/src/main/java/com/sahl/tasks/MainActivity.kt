@@ -29,6 +29,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.format.DecimalStyle
 import java.time.format.FormatStyle
 import java.util.Locale
 
@@ -701,6 +702,7 @@ class MainActivity : SahlActivity() {
                 if (day != null) {
                     val locale = resources.configuration.locales[0] ?: Locale.getDefault()
                     val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+                        .withDecimalStyle(DecimalStyle.of(locale))
                         .format(LocalDate.ofEpochDay(day))
                     showBanner(getString(R.string.next_occurrence, date), getString(R.string.undo)) {
                         repo.undoRecurring(t.id, stamp) { undone ->
