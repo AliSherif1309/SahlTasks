@@ -80,6 +80,26 @@ object TickTickImporter {
     /** Status 0 = normal; 1 (completed) and 2 (archived/completed) are both completed. */
     fun isCompletedStatus(raw: String): Boolean = raw.trim().let { it == "1" || it == "2" }
 
+    /** Accept only RRULE components that the recurrence engine can faithfully represent. */
+    fun parseRepeat(raw: String): String {
+        val rule = raw.trim().uppercase().removePrefix("RRULE:")
+        if (rule.isEmpty()) return ""
+        val fields = linkedMapOf<String, String>()
+        for (part in rule.split(';')) {
+            val pair = part.split('=', limit = 2)
+            if (pair.size != 2 || pair[0] !in setOf("FREQ", "INTERVAL", "BYDAY") ||
+                fields.put(pair[0], pair[1]) != null) return ""
+        }
+        val freq = fields["FREQ"]?.takeIf { it in setOf("DAILY", "WEEKLY", "MONTHLY", "YEARLY") } ?: return ""
+        val every = (fields["INTERVAL"] ?: "1").toIntOrNull()?.takeIf { it in 1..9999 } ?: return ""
+        val byDay = fields["BYDAY"]
+        if (byDay == null) return "$freq:$every"
+        if (freq != "WEEKLY") return ""
+        val names = mapOf("MO" to "MON", "TU" to "TUE", "WE" to "WED", "TH" to "THU", "FR" to "FRI", "SA" to "SAT", "SU" to "SUN")
+        val days = byDay.split(',').map { names[it] ?: return "" }.distinct()
+        return "$freq:$every:${days.joinToString(",")}"
+    }
+
     private val TT_FORMAT: DateTimeFormatter = DateTimeFormatterBuilder()
         .appendPattern("yyyy-MM-dd'T'HH:mm:ss")
         .optionalStart().appendPattern("[.SSS]").optionalEnd()
@@ -203,7 +223,7 @@ object TickTickImporter {
         val cList = col("List Name"); val cTitle = col("Title"); val cContent = col("Content"); val cTags = col("Tags")
         val cDue = col("Due Date"); val cAllDay = col("Is All Day"); val cPriority = col("Priority"); val cStatus = col("Status")
         val cCreated = col("Created Time"); val cCompleted = col("Completed Time"); val cOrder = col("Order")
-        val cTz = col("Timezone"); val cTaskId = col("taskId"); val cParent = col("parentId")
+        val cTz = col("Timezone"); val cTaskId = col("taskId"); val cParent = col("parentId"); val cRepeat = col("Repeat")
         fun List<String>.at(i: Int) = if (i in indices) this[i] else ""
 
         val listsByName = existingLists.filter { it.deletedAt == 0L }.associateBy { it.name.trim().lowercase() }.toMutableMap()
@@ -248,7 +268,7 @@ object TickTickImporter {
                 notes = notes, dueDateEpochDay = due?.first, dueTimeMin = due?.second, priority = mapPriority(r.at(cPriority)),
                 isCompleted = completed, completedAt = if (completed) (parseMillis(r.at(cCompleted)).takeIf { it > 0 } ?: now) else 0,
                 sortOrder = r.at(cOrder).trim().toLongOrNull() ?: row.index.toLong(), tagsCsv = Tags.join(r.at(cTags).split(',')),
-                createdAt = created, updatedAt = now,
+                createdAt = created, updatedAt = now, recurrenceRule = parseRepeat(r.at(cRepeat)),
             )
             var order = 0
             for (group in checklist) {
