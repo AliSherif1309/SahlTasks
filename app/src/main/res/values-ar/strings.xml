@@ -204,4 +204,6 @@
     <string name="update_progress">جارٍ التنزيل: %1$d%%</string>
     <string name="update_open_browser">يمكنك فتح صفحة الإصدار وتنزيله من هناك.</string>
     <string name="update_browser">فتح صفحة الإصدار</string>
+    <string name="next_occurrence">تم جدولة الميعاد القادم: %1$s</string>
+    <string name="undo_unavailable">تعذّر التراجع لأن المهمة قد تغيرت.</string>
 </resources>
