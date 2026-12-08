@@ -65,6 +65,10 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
                     setPadding(16, 16, 16, 16)
                     background = SahlUi.shape(p.surface, 16, 1, p.ring)
                 }
+                card.setOnClickListener {
+                    activity.startActivity(android.content.Intent(activity, HabitDetailActivity::class.java)
+                        .putExtra(HabitDetailActivity.EXTRA_HABIT_ID, h.id))
+                }
                 card.setOnLongClickListener { showActions(h); true }
                 card.addView(SahlUi.iconButton(activity, R.drawable.ic_more, text(R.string.habit_actions), p) { showActions(h) })
                 card.addView(SahlUi.label(activity, h.name, p, 18f, bold = true))
