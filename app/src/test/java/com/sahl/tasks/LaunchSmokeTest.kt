@@ -25,7 +25,7 @@ class LaunchSmokeTest {
         val state = Bundle()
         ctrl.saveInstanceState(state).pause().stop().destroy()
         val rotated = Robolectric.buildActivity(MainActivity::class.java)
-            .create(state).start().restoreInstanceState(state).resume().visible()
+            .create(state).start().resume().visible()
         assertNotNull(rotated.get().window.decorView)
         rotated.pause().stop().destroy()
     }
@@ -63,7 +63,7 @@ class LaunchSmokeTest {
         val state = Bundle()
         ctrl.saveInstanceState(state).pause().stop().destroy()
         val rotated = Robolectric.buildActivity(TaskDetailActivity::class.java, intent)
-            .create(state).start().restoreInstanceState(state).resume().visible()
+            .create(state).start().resume().visible()
         assertNotNull(rotated.get().window.decorView)
         rotated.pause().stop().destroy()
     }

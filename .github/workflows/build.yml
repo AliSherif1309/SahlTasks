@@ -32,10 +32,10 @@ jobs:
           set -o pipefail
           bash gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon 2>&1 | tee gradle.log || {
             echo "=== FAILURE SUMMARY ==="
-            grep -B 5 "FAILED" gradle.log | head -n 6 | while IFS= read -r line; do
-              [ -n "$line" ] && echo "::error::${line}"
+            grep -E "^e: " gradle.log | head -n 6 | while IFS= read -r line; do
+              echo "::error::${line}"
             done
-            grep -A 4 "What went wrong:" gradle.log | tail -n 4 | while IFS= read -r line; do
+            grep -A 3 "What went wrong:" gradle.log | tail -n 3 | while IFS= read -r line; do
               [ -n "$line" ] && echo "::error::${line}"
             done
             if [ -f app/build/reports/lint-results-debug.txt ]; then
