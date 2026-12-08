@@ -17,6 +17,12 @@ class HabitEngineTest {
         val h = Habit("h", "Work", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,2,3,4,5")
         assertEquals(2, HabitEngine.stats(h, listOf(log("2026-12-04"), log("2026-12-07")), today).currentStreak)
     }
+    @Test fun missedFridayBreaksStreakOnSaturday() {
+        val h = Habit("h", "Work", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,2,3,4,5")
+        assertEquals(0, HabitEngine.stats(h, listOf(log("2026-12-03")), LocalDate.of(2026, 12, 5)).currentStreak)
+        val days = HabitEngine.calendar(h, emptyList(), 2026, 12, today).flatten().filterNotNull().associateBy { it.date.dayOfMonth }
+        assertEquals(HabitDayStatus.NOT_SCHEDULED, days[5]?.status)
+    }
     @Test fun weeklyAndCountCalendar() {
         val h = Habit("h", "Read", frequencyType = HabitFrequency.WEEKLY_TARGET, weeklyTarget = 2, goalType = HabitGoal.COUNT, targetCount = 3)
         val logs = listOf(log("2026-11-30", 3), log("2026-12-02", 3), log("2026-12-07", 3), log("2026-12-08", 3), log("2026-12-03", 1))

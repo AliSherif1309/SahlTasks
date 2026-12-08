@@ -59,7 +59,7 @@ object HabitEngine {
         for (day in days) { streak = if (prev != null && nextScheduled(prev) == day) streak + 1 else 1; best = maxOf(best, streak); prev = day }
         var cursor = todayDay
         while (!scheduled(h, LocalDate.ofEpochDay(cursor))) cursor--
-        if (cursor !in completed) { cursor--; while (!scheduled(h, LocalDate.ofEpochDay(cursor))) cursor-- }
+        if (cursor == todayDay && cursor !in completed) { cursor--; while (!scheduled(h, LocalDate.ofEpochDay(cursor))) cursor-- }
         var current = 0
         while (cursor in completed) { current++; cursor--; while (!scheduled(h, LocalDate.ofEpochDay(cursor))) cursor-- }
         return HabitStats(current, best, completed.size, rate, weekProgress)
