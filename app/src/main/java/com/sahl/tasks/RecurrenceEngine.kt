@@ -45,7 +45,7 @@ object RecurrenceEngine {
                     else -> completed.plusMonths(amount)
                 }
             } else {
-                val due = LocalDate.ofEpochDay(dueDay ?: return null)
+                val due = LocalDate.ofEpochDay(dueDay ?: completionDay)
                 val every = parts[1].toLongOrNull()?.takeIf { it in 1..9999 } ?: return null
                 val extra = parts.getOrNull(2)
                 when (parts[0]) {
@@ -90,7 +90,7 @@ object RecurrenceEngine {
     fun successorId(taskId: String): String = derivedId("task", taskId)
 
     fun successor(task: Task, items: List<ChecklistItem>, completionDay: Long, stamp: Long): Successor? {
-        val rule = anchoredRule(task.recurrenceRule, task.dueDateEpochDay)
+        val rule = anchoredRule(task.recurrenceRule, task.dueDateEpochDay ?: completionDay)
         val due = next(rule, task.dueDateEpochDay, task.dueTimeMin, completionDay) ?: return null
         val id = successorId(task.id)
         val next = task.copy(
