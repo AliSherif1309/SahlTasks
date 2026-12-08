@@ -11,6 +11,14 @@ import java.time.chrono.HijrahDate
 class RecurrenceEngineTest {
     private fun day(date: String) = LocalDate.parse(date).toEpochDay()
 
+    @Test fun missingDueDateUsesCompletionDayAndPreservesMonthlyAnchor() {
+        val today = day("2028-01-31")
+        val successor = requireNotNull(RecurrenceEngine.successor(
+            Task("id", null, "Task", recurrenceRule = "MONTHLY:1"), emptyList(), today, 1L))
+        assertEquals(day("2028-02-29"), successor.task.dueDateEpochDay)
+        assertEquals("MONTHLY:1:31", successor.task.recurrenceRule)
+    }
+
     @Test fun dailyPreservesDueTimeAndSupportsIntervals() {
         assertEquals(RecurrenceEngine.Occurrence(day("2026-12-09"), 540),
             RecurrenceEngine.next("DAILY:1", day("2026-12-08"), 540, day("2026-12-08")))
