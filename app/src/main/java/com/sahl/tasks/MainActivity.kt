@@ -271,6 +271,7 @@ class MainActivity : SahlActivity() {
         habitsActive = savedInstanceState?.getBoolean("habits_active") ?: false
         habitsView = HabitsView(this, repo.db) { sync.scheduleExport() }
         habitsView.selectedEpochDay = savedInstanceState?.getLong("habit_day", Fmt.today()) ?: Fmt.today()
+        habitsView.showArchived = savedInstanceState?.getBoolean("habit_archived") ?: false
         val screens = FrameLayout(this)
         screens.addView(mainCol, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         screens.addView(habitsView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -367,6 +368,7 @@ class MainActivity : SahlActivity() {
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putBoolean("habits_active", habitsActive)
+        out.putBoolean("habit_archived", habitsView.showArchived)
         out.putLong("habit_day", habitsView.selectedEpochDay)
         out.putString(K_VIEW, currentView.name)
         currentListId?.let { out.putString(K_LIST, it) }

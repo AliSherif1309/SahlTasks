@@ -224,4 +224,12 @@
     <string name="habit_decrease">Decrease</string>
     <string name="habit_increase">Increase</string>
     <string name="habit_frequency_note">Weekdays uses Monday to Friday; weekly target is one completed day per week.</string>
+    <string name="habit_active">Active</string>
+    <string name="habit_archived">Archived</string>
+    <string name="habit_archived_empty">No archived habits.</string>
+    <string name="habit_actions">Habit actions</string>
+    <string name="habit_archive">Archive habit</string>
+    <string name="habit_unarchive">Unarchive habit</string>
+    <string name="habit_delete">Delete habit</string>
+    <string name="habit_delete_message">Delete “%1$s” and its check-ins?</string>
 </resources>

@@ -22,6 +22,7 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
     var selectedEpochDay: Long = LocalDate.now().toEpochDay()
     private val body = LinearLayout(activity).apply { orientation = VERTICAL }
     private var generation = 0
+    var showArchived = false
     init {
         orientation = VERTICAL
         setPadding(16, 8, 16, 8)
@@ -32,12 +33,20 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
         R.drawable.ic_habit_streak, p, false, onClick = action)
     fun reload() {
         val request = ++generation
+        val archived = showArchived
         val today = LocalDate.now()
         selectedEpochDay = selectedEpochDay.coerceIn(today.toEpochDay() - 6, today.toEpochDay())
-        repo.io({ Pair(db.habits().filter { !it.isArchived }, db.habitLogs()) }, { (habits, logs) ->
+        repo.io({ Pair(db.habits().filter { it.isArchived == archived }, db.habitLogs()) }, { (habits, logs) ->
             if (request != generation || activity.isDestroyed) return@io
             body.removeAllViews()
             body.addView(button(text(R.string.habit_create)) { createHabit() })
+            val filters = LinearLayout(activity)
+            listOf(false to R.string.habit_active, true to R.string.habit_archived).forEach { (value, label) ->
+                filters.addView(SahlUi.chip(activity, text(label), R.drawable.ic_list, p, archived == value) {
+                    showArchived = value; reload()
+                })
+            }
+            body.addView(filters)
             val strip = LinearLayout(activity).apply { orientation = HORIZONTAL }
             val locale = activity.resources.configuration.locales[0] ?: Locale.getDefault()
             val format = DateTimeFormatter.ofPattern("EEE d", locale).withDecimalStyle(DecimalStyle.of(locale))
@@ -47,7 +56,7 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
                     selectedEpochDay == date.toEpochDay()) { selectedEpochDay = date.toEpochDay(); reload() })
             }
             body.addView(HorizontalScrollView(activity).apply { isHorizontalScrollBarEnabled = false; addView(strip) })
-            if (habits.isEmpty()) body.addView(SahlUi.label(activity, text(R.string.habit_empty), p))
+            if (habits.isEmpty()) body.addView(SahlUi.label(activity, text(if (archived) R.string.habit_archived_empty else R.string.habit_empty), p))
             habits.forEach { h ->
                 val value = logs.firstOrNull { it.habitId == h.id && it.epochDay == selectedEpochDay }?.value ?: 0
                 val target = if (h.goalType == HabitGoal.CHECK) 1 else h.targetCount.coerceAtLeast(1)
@@ -56,6 +65,8 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
                     setPadding(16, 16, 16, 16)
                     background = SahlUi.shape(p.surface, 16, 1, p.ring)
                 }
+                card.setOnLongClickListener { showActions(h); true }
+                card.addView(SahlUi.iconButton(activity, R.drawable.ic_more, text(R.string.habit_actions), p) { showActions(h) })
                 card.addView(SahlUi.label(activity, h.name, p, 18f, bold = true))
                 val streak = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
                 streak.addView(SahlUi.icon(activity, R.drawable.ic_habit_streak, p.gold, 24))
@@ -70,20 +81,31 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
                 val controls = LinearLayout(activity)
                 fun save(next: Int) {
                     val day = selectedEpochDay
-                    repo.io({ db.upsert(HabitLog(h.id, day, next, updatedAt = repo.stamp())) }, {
-                        onMutated(); reload()
-                    })
+                    repo.setHabitLog(h.id, day, next) { onMutated(); reload() }
                 }
                 if (h.goalType == HabitGoal.CHECK) controls.addView(button(text(if (value >= target) R.string.habit_reset else R.string.habit_done)) { save(if (value >= target) 0 else target) })
                 else {
                     controls.addView(button(text(R.string.habit_decrease)) { save((value - 1).coerceAtLeast(0)) })
                     controls.addView(button(text(R.string.habit_increase)) { save((value.toLong() + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) })
                 }
-                card.addView(controls)
+                if (!archived) card.addView(controls)
                 body.addView(card, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = 12 })
             }
             SahlUi.applyFont(body)
         })
+    }
+    private fun showActions(h: Habit) {
+        SahlUi.optionsSheet(activity, h.name, listOf(
+            SahlUi.Option(text(if (h.isArchived) R.string.habit_unarchive else R.string.habit_archive), R.drawable.ic_restore) {
+                repo.archiveHabit(h.id, !h.isArchived) { onMutated(); reload() }
+            },
+            SahlUi.Option(text(R.string.delete), R.drawable.ic_delete, tint = p.red) {
+                SahlUi.confirm(activity, text(R.string.habit_delete), activity.getString(R.string.habit_delete_message, h.name),
+                    text(R.string.delete), danger = true) {
+                    repo.deleteHabit(h.id) { onMutated(); reload() }
+                }
+            }
+        ))
     }
     private fun createHabit() {
         val box = LinearLayout(activity).apply { orientation = VERTICAL }
@@ -118,7 +140,7 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
                     val habit = Habit(Ids.uuid(), title, frequencyType = frequency, weekdaysCsv = "1,2,3,4,5",
                         goalType = goal, targetCount = target.text.toString().toIntOrNull()?.coerceAtLeast(1) ?: 1,
                         createdAt = stamp, updatedAt = stamp)
-                    repo.io({ db.upsert(habit) }, { onMutated(); reload() })
+                    repo.saveHabit(habit) { showArchived = false; onMutated(); reload() }
                 }
             }
         ))
