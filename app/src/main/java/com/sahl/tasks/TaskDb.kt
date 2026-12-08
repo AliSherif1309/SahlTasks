@@ -25,7 +25,7 @@ class TaskDb(
 ) : SQLiteOpenHelper(context, NAME, null, VERSION) {
     companion object {
         const val NAME = "sahl_tasks.db"
-        const val VERSION = 3
+        const val VERSION = 4
         private val PHASE_TWO_COLUMNS = listOf(
             "reminder_offset_min INTEGER NOT NULL DEFAULT -1",
             "recurrence_rule TEXT NOT NULL DEFAULT ''",
@@ -80,6 +80,7 @@ class TaskDb(
                 deleted_at INTEGER NOT NULL DEFAULT 0)"""
         )
         addPhaseTwoColumns(db)
+        createHabitTables(db)
         db.execSQL("CREATE INDEX idx_tasks_list ON tasks(list_id, deleted_at)")
         db.execSQL("CREATE INDEX idx_items_task ON checklist_items(task_id, deleted_at)")
     }
@@ -87,6 +88,19 @@ class TaskDb(
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) addPhaseTwoColumns(db)
         if (oldVersion < 3) checklistRepairStamp = repairCollapsedChecklistItems(db)
+        if (oldVersion < 4) createHabitTables(db)
+    }
+
+    private fun createHabitTables(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS habits (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, notes TEXT NOT NULL,
+            frequency_type TEXT NOT NULL, weekdays_csv TEXT NOT NULL, weekly_target INTEGER NOT NULL,
+            goal_type TEXT NOT NULL, target_count INTEGER NOT NULL, unit_label TEXT NOT NULL, color_hex TEXT NOT NULL,
+            reminder_time_min INTEGER, prayer_anchor TEXT NOT NULL, is_archived INTEGER NOT NULL,
+            sort_order INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER NOT NULL)""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS habit_logs (id TEXT PRIMARY KEY NOT NULL, habit_id TEXT NOT NULL,
+            epoch_day INTEGER NOT NULL, value INTEGER NOT NULL, note TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER NOT NULL)""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_habits_archived ON habits(deleted_at, is_archived, sort_order)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_habit_logs_day ON habit_logs(habit_id, epoch_day)")
     }
 
     override fun onOpen(db: SQLiteDatabase) {
@@ -189,6 +203,29 @@ class TaskDb(
         put("sort_order", i.sortOrder); put("updated_at", i.updatedAt); put("deleted_at", i.deletedAt)
     }
 
+    private fun Cursor.toHabit() = Habit(str("id"), str("name"), str("notes"), HabitFrequency.valueOf(str("frequency_type")),
+        str("weekdays_csv"), long("weekly_target").toInt(), HabitGoal.valueOf(str("goal_type")), long("target_count").toInt(),
+        str("unit_label"), str("color_hex"), longOrNull("reminder_time_min")?.toInt(), str("prayer_anchor"),
+        long("is_archived") != 0L, long("sort_order"), long("created_at"), long("updated_at"), long("deleted_at"))
+    private fun Cursor.toHabitLog() = HabitLog(str("habit_id"), long("epoch_day"), long("value").toInt(), str("note"), long("updated_at"), long("deleted_at"))
+    private fun values(h: Habit) = ContentValues().apply {
+        put("id", h.id); put("name", h.name); put("notes", h.notes); put("frequency_type", h.frequencyType.name)
+        put("weekdays_csv", h.weekdaysCsv); put("weekly_target", h.weeklyTarget); put("goal_type", h.goalType.name)
+        put("target_count", h.targetCount); put("unit_label", h.unitLabel); put("color_hex", h.colorHex)
+        put("reminder_time_min", h.reminderTimeMin); put("prayer_anchor", h.prayerAnchor); put("is_archived", if (h.isArchived) 1 else 0)
+        put("sort_order", h.sortOrder); put("created_at", h.createdAt); put("updated_at", h.updatedAt); put("deleted_at", h.deletedAt)
+    }
+    private fun values(l: HabitLog) = ContentValues().apply {
+        put("id", l.id); put("habit_id", l.habitId); put("epoch_day", l.epochDay); put("value", l.value)
+        put("note", l.note); put("updated_at", l.updatedAt); put("deleted_at", l.deletedAt)
+    }
+    fun habits(includeDeleted: Boolean = false): List<Habit> = query("SELECT * FROM habits" + (if (includeDeleted) "" else " WHERE deleted_at = 0") + " ORDER BY sort_order, name", null) { toHabit() }
+    fun habitLogs(habitId: String? = null, from: Long = Long.MIN_VALUE, to: Long = Long.MAX_VALUE, includeDeleted: Boolean = false): List<HabitLog> =
+        query("SELECT * FROM habit_logs WHERE epoch_day BETWEEN ? AND ?" + (if (habitId != null) " AND habit_id = ?" else "") + (if (includeDeleted) "" else " AND deleted_at = 0"),
+            if (habitId == null) arrayOf(from.toString(), to.toString()) else arrayOf(from.toString(), to.toString(), habitId)) { toHabitLog() }
+    fun upsert(h: Habit) { writableDatabase.insertWithOnConflict("habits", null, values(h), SQLiteDatabase.CONFLICT_REPLACE) }
+    fun upsert(l: HabitLog) { writableDatabase.insertWithOnConflict("habit_logs", null, values(l), SQLiteDatabase.CONFLICT_REPLACE) }
+
     // ------------------------------------------------------------------ reads
 
     fun lists(includeDeleted: Boolean = false): List<TaskList> =
@@ -213,7 +250,7 @@ class TaskDb(
         }.toMap()
 
     fun snapshot(deviceId: String, now: Long): Snapshot =
-        Snapshot(deviceId, now, lists(true), tasks(true), allItems(true))
+        Snapshot(deviceId, now, lists(true), tasks(true), allItems(true), habits = habits(true), habitLogs = habitLogs(includeDeleted = true))
 
     // ------------------------------------------------------------------ writes
 
@@ -253,11 +290,11 @@ class TaskDb(
     }
 
     /** Writes many records atomically (sync merge, import, restore). */
-    fun applyAll(lists: List<TaskList>, tasks: List<Task>, items: List<ChecklistItem>) {
+    fun applyAll(lists: List<TaskList>, tasks: List<Task>, items: List<ChecklistItem>, habits: List<Habit> = emptyList(), logs: List<HabitLog> = emptyList()) {
         val db = writableDatabase
         db.beginTransaction()
         try {
-            lists.forEach { upsert(it) }; tasks.forEach { upsert(it) }; items.forEach { upsert(it) }
+            lists.forEach { upsert(it) }; tasks.forEach { upsert(it) }; items.forEach { upsert(it) }; habits.forEach { upsert(it) }; logs.forEach { upsert(it) }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -324,6 +361,29 @@ class TaskRepo private constructor(val app: Context) {
             Log.w("SahlTasks", "Could not refresh reminders or widgets", it)
         }
     }
+
+    fun saveHabit(h: Habit, done: () -> Unit = {}) { val s = stamp(); write({ db -> db.upsert(h.copy(updatedAt = s)) }, done) }
+    fun archiveHabit(id: String, archived: Boolean, done: () -> Unit = {}) { val s = stamp(); write({ db ->
+        db.habits().firstOrNull { it.id == id }?.let { db.upsert(it.copy(isArchived = archived, updatedAt = s)) }
+    }, done) }
+    fun deleteHabit(id: String, done: () -> Unit = {}) { val s = stamp(); write({ db ->
+        db.habits().firstOrNull { it.id == id }?.let { h ->
+            db.applyAll(emptyList(), emptyList(), emptyList(), listOf(h.copy(updatedAt = s, deletedAt = s)),
+                db.habitLogs(id).map { it.copy(updatedAt = s, deletedAt = s) })
+        }
+    }, done) }
+    fun setHabitLog(id: String, day: Long, value: Int, note: String = "", done: () -> Unit = {}) {
+        val s = stamp(); write({ db -> if (db.habits().any { it.id == id }) db.upsert(HabitLog(id, day, value.coerceAtLeast(0), note, s)) }, done)
+    }
+    fun adjustHabitLog(id: String, day: Long, delta: Int, done: () -> Unit = {}) {
+        val s = stamp(); write({ db -> if (db.habits().any { it.id == id }) {
+            val old = db.habitLogs(id, day, day).firstOrNull()
+            db.upsert(HabitLog(id, day, ((old?.value ?: 0).toLong() + delta).coerceIn(0, Int.MAX_VALUE.toLong()).toInt(), old?.note.orEmpty(), s))
+        } }, done)
+    }
+    fun clearHabitLog(id: String, day: Long, done: () -> Unit = {}) { val s = stamp(); write({ db ->
+        db.habitLogs(id, day, day).firstOrNull()?.let { db.upsert(it.copy(updatedAt = s, deletedAt = s)) }
+    }, done) }
 
     // ------------------------------------------------------------------ task operations
 

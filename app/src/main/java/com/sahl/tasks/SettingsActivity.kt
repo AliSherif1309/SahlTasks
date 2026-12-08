@@ -362,7 +362,7 @@ class SettingsActivity : SahlActivity() {
                 repo.write({ db ->
                     val current = db.snapshot(devId, System.currentTimeMillis())
                     val plan = TasksBackup.restorePlan(parsed, current, repo.stamp())
-                    db.applyAll(plan.lists, plan.tasks, plan.checklistItems)
+                    db.applyAll(plan.lists, plan.tasks, plan.checklistItems, plan.habits, plan.habitLogs)
                 }, {
                     SahlUi.dialog(this, getString(R.string.import_backup), getString(R.string.import_backup_done))
                 })

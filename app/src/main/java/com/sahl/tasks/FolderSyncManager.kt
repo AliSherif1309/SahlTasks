@@ -106,7 +106,7 @@ class FolderSyncManager private constructor(private val app: Context) {
             val local = db.snapshot(id, System.currentTimeMillis())
             val result = FolderSyncEngine.merge(local, remotes)
             if (result.changed) {
-                db.applyAll(result.changedLists, result.changedTasks, result.changedItems)
+                db.applyAll(result.changedLists, result.changedTasks, result.changedItems, result.changedHabits, result.changedLogs)
                 repo.refreshSurfaces(db)
             }
             val wrote = writeOwnFile(tree, FolderSyncEngine.toJson(result.merged))
