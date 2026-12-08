@@ -227,13 +227,29 @@ class TaskDb(
         if (current.trashedAt != 0L || current.isCompleted == completed) return
         val newState = current.copy(isCompleted = completed, completedAt = if (completed) completedAt else 0, updatedAt = stamp)
         val existing = task(RecurrenceEngine.successorId(id), includeDeleted = true)
-        if (!completed || existing != null || current.recurrenceRule.isEmpty()) {
+        // An undo tombstones the successor with the same stamp as the reopened parent.
+        // Only that specific tombstone may be recreated; ordinary deletions stay deleted.
+        val undone = existing != null && existing.deletedAt != 0L && existing.deletedAt == current.updatedAt
+        if (!completed || (existing != null && !undone) || current.recurrenceRule.isEmpty()) {
             upsert(newState)
             return
         }
         val date = Instant.ofEpochMilli(completedAt).atZone(ZoneId.systemDefault()).toLocalDate()
         val successor = RecurrenceEngine.successor(current, checklist(id), date.toEpochDay(), stamp)
         applyAll(emptyList(), listOfNotNull(newState, successor?.task), successor?.items.orEmpty())
+    }
+
+    /** Roll back only the exact completion shown by the banner, without overwriting later edits. */
+    fun undoRecurringCompletion(id: String, completionStamp: Long, stamp: Long): Boolean {
+        val current = task(id) ?: return false
+        val successor = task(RecurrenceEngine.successorId(id)) ?: return false
+        if (!current.isCompleted || current.updatedAt != completionStamp || successor.updatedAt != completionStamp) return false
+        val items = checklist(successor.id)
+        if (items.any { it.updatedAt != completionStamp }) return false
+        applyAll(emptyList(), listOf(current.copy(isCompleted = false, completedAt = 0, updatedAt = stamp),
+            successor.copy(deletedAt = stamp, updatedAt = stamp)),
+            items.map { it.copy(deletedAt = stamp, updatedAt = stamp) })
+        return true
     }
 
     /** Writes many records atomically (sync merge, import, restore). */
@@ -322,6 +338,23 @@ class TaskRepo private constructor(val app: Context) {
 
     fun setCompleted(t: Task, completed: Boolean, done: () -> Unit = {}) =
         write({ db -> db.setCompleted(t.id, completed, System.currentTimeMillis(), stamp()) }, done)
+
+    fun completeRecurring(t: Task, done: (Task?, Long) -> Unit) {
+        val s = stamp()
+        io({ db ->
+            db.setCompleted(t.id, true, System.currentTimeMillis(), s)
+            refreshSurfaces(db)
+            db.task(RecurrenceEngine.successorId(t.id))?.takeIf { it.updatedAt == s }
+        }, { next -> FolderSyncManager.get(app).scheduleExport(); done(next, s) })
+    }
+
+    fun undoRecurring(id: String, completionStamp: Long, done: (Boolean) -> Unit) {
+        val s = stamp()
+        io({ db -> db.undoRecurringCompletion(id, completionStamp, s).also { if (it) refreshSurfaces(db) } }, {
+            if (it) FolderSyncManager.get(app).scheduleExport()
+            done(it)
+        })
+    }
 
     fun trashTask(id: String, done: () -> Unit = {}) {
         val s = stamp(); write({ db -> db.task(id)?.let { db.upsert(it.copy(trashedAt = s, updatedAt = s)) } }, done)
