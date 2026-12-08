@@ -206,4 +206,22 @@
     <string name="update_browser">فتح صفحة الإصدار</string>
     <string name="next_occurrence">تم جدولة الميعاد القادم: %1$s</string>
     <string name="undo_unavailable">تعذّر التراجع لأن المهمة قد تغيرت.</string>
+    <string name="habit_tasks">المهام</string>
+    <string name="habit_tab">العادات</string>
+    <string name="habit_create">إنشاء عادة</string>
+    <string name="habit_empty">لا توجد عادات بعد. أنشئ عادتك الأولى.</string>
+    <string name="habit_name">اسم العادة</string>
+    <string name="habit_target">العدد المستهدف يوميًا</string>
+    <string name="habit_daily">يوميًا</string>
+    <string name="habit_weekdays">أيام الأسبوع (الاثنين إلى الجمعة)</string>
+    <string name="habit_weekly">هدف أسبوعي (يوم واحد)</string>
+    <string name="habit_check">إنجاز</string>
+    <string name="habit_count">عدد</string>
+    <string name="habit_streak">سلسلة %1$d</string>
+    <string name="habit_progress">%1$d / %2$d</string>
+    <string name="habit_done">تسجيل الإنجاز</string>
+    <string name="habit_reset">مسح التسجيل</string>
+    <string name="habit_decrease">تقليل</string>
+    <string name="habit_increase">زيادة</string>
+    <string name="habit_frequency_note">أيام الأسبوع من الاثنين إلى الجمعة؛ الهدف الأسبوعي يوم إنجاز واحد في الأسبوع.</string>
 </resources>

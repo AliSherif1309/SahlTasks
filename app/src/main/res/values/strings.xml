@@ -206,4 +206,22 @@
     <string name="update_browser">Open release page</string>
     <string name="next_occurrence">Next occurrence: %1$s</string>
     <string name="undo_unavailable">Undo is unavailable because the task has changed.</string>
+    <string name="habit_tasks">Tasks</string>
+    <string name="habit_tab">Habits</string>
+    <string name="habit_create">Create habit</string>
+    <string name="habit_empty">No habits yet. Create your first habit.</string>
+    <string name="habit_name">Habit name</string>
+    <string name="habit_target">Daily count target</string>
+    <string name="habit_daily">Daily</string>
+    <string name="habit_weekdays">Weekdays (Monday to Friday)</string>
+    <string name="habit_weekly">Weekly target (1 day)</string>
+    <string name="habit_check">Check</string>
+    <string name="habit_count">Count</string>
+    <string name="habit_streak">%1$d streak</string>
+    <string name="habit_progress">%1$d / %2$d</string>
+    <string name="habit_done">Log done</string>
+    <string name="habit_reset">Clear check-in</string>
+    <string name="habit_decrease">Decrease</string>
+    <string name="habit_increase">Increase</string>
+    <string name="habit_frequency_note">Weekdays uses Monday to Friday; weekly target is one completed day per week.</string>
 </resources>
