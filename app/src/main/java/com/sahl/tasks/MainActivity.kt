@@ -57,6 +57,8 @@ class MainActivity : SahlActivity() {
         private const val K_QUICK_LIST = "quick_list"
     }
 
+    private lateinit var habitsView: HabitsView
+    private var habitsActive = false
     private lateinit var repo: TaskRepo
     private lateinit var sync: FolderSyncManager
     private lateinit var back: SahlBack
@@ -266,7 +268,29 @@ class MainActivity : SahlActivity() {
         quickBar.addView(inputRow, SahlUi.lp())
         mainCol.addView(quickBar, SahlUi.lp(start = dp(10), end = dp(10), bottom = dp(8)))
 
-        root.addView(mainCol, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        habitsActive = savedInstanceState?.getBoolean("habits_active") ?: false
+        habitsView = HabitsView(this, repo.db) { sync.scheduleExport() }
+        habitsView.selectedEpochDay = savedInstanceState?.getLong("habit_day", Fmt.today()) ?: Fmt.today()
+        habitsView.showArchived = savedInstanceState?.getBoolean("habit_archived") ?: false
+        val screens = FrameLayout(this)
+        screens.addView(mainCol, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        screens.addView(habitsView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val tabs = LinearLayout(this)
+        fun selectTab(habits: Boolean) {
+            habitsActive = habits
+            mainCol.visibility = if (habits) View.GONE else View.VISIBLE
+            habitsView.visibility = if (habits) View.VISIBLE else View.GONE
+            tabs.removeAllViews()
+            tabs.addView(SahlUi.chip(this, getString(R.string.habit_tasks), R.drawable.ic_list, p, !habits) { selectTab(false) })
+            tabs.addView(SahlUi.chip(this, getString(R.string.habit_tab), R.drawable.ic_habit_streak, p, habits) { selectTab(true) })
+            SahlUi.applyFont(tabs)
+            if (habits) habitsView.reload()
+        }
+        shell.addView(tabs)
+        shell.addView(screens, SahlUi.lp(MATCH_PARENT, 0, 1f))
+        root.addView(shell, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        selectTab(habitsActive)
 
         // ---- Slide-in navigation drawer overlay ----
         drawerScrim = View(this).apply {
@@ -333,6 +357,7 @@ class MainActivity : SahlActivity() {
     override fun onResume() {
         super.onResume()
         updates.onResume()
+        if (habitsActive) habitsView.reload()
         updates.check(false)
         syncBtn.visibility = if (sync.isConnected) View.VISIBLE else View.GONE
         reload()
@@ -342,6 +367,9 @@ class MainActivity : SahlActivity() {
 
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
+        out.putBoolean("habits_active", habitsActive)
+        out.putBoolean("habit_archived", habitsView.showArchived)
+        out.putLong("habit_day", habitsView.selectedEpochDay)
         out.putString(K_VIEW, currentView.name)
         currentListId?.let { out.putString(K_LIST, it) }
         out.putString(K_SORT, sortMode.name)

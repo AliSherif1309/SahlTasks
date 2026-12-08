@@ -32,12 +32,36 @@ class LaunchSmokeTest {
         SahlUi.prefs(app).edit().putString("lang", lang).putString("theme", theme).commit()
         val ctrl = Robolectric.buildActivity(MainActivity::class.java).setup()
         assertNotNull(ctrl.get().window.decorView)
+        drainRepository()
+        clickLabel(ctrl.get().window.decorView, ctrl.get().getString(R.string.habit_tab))
+        drainRepository()
+        val habits = descendants(ctrl.get().window.decorView).filterIsInstance<HabitsView>().single()
+        assertEquals(View.VISIBLE, habits.visibility)
+        val selectedDay = Fmt.today() - 3
+        val locale = ctrl.get().resources.configuration.locales[0]
+        val dayLabel = java.time.LocalDate.ofEpochDay(selectedDay).format(
+            java.time.format.DateTimeFormatter.ofPattern("EEE d", locale)
+                .withDecimalStyle(java.time.format.DecimalStyle.of(locale)))
+        clickLabel(habits, dayLabel)
+        drainRepository()
+        assertEquals(selectedDay, habits.selectedEpochDay)
+        clickLabel(habits, ctrl.get().getString(R.string.habit_archived))
+        drainRepository()
+        assertTrue(habits.showArchived)
         // Exercise rotation persistence
         val state = Bundle()
         ctrl.saveInstanceState(state).pause().stop().destroy()
         val rotated = Robolectric.buildActivity(MainActivity::class.java)
             .create(state).start().resume().visible()
         assertNotNull(rotated.get().window.decorView)
+        drainRepository()
+        val restored = descendants(rotated.get().window.decorView).filterIsInstance<HabitsView>().single()
+        assertEquals(View.VISIBLE, restored.visibility)
+        assertEquals(selectedDay, restored.selectedEpochDay)
+        assertTrue(restored.showArchived)
+        assertTrue(descendants(restored).filterIsInstance<TextView>().any {
+            it.text.toString() == rotated.get().getString(R.string.habit_archived_empty)
+        })
         rotated.pause().stop().destroy()
     }
 
@@ -151,6 +175,12 @@ class LaunchSmokeTest {
         val enKeys = keyRe.findAll(enFile.readText()).map { it.groupValues[1] }.toSet()
         val arKeys = keyRe.findAll(arFile.readText()).map { it.groupValues[1] }.toSet()
         assertEquals("EN/AR strings.xml keys must match 100%", enKeys, arKeys)
+        val entry = Regex("""<string\s+name="([^"]+)"[^>]*>(.*?)</string>""", RegexOption.DOT_MATCHES_ALL)
+        val placeholder = Regex("""%(?:\d+\$)?[-#+ 0,(]*\d*(?:\.\d+)?[a-zA-Z]""")
+        fun formats(file: File) = entry.findAll(file.readText()).associate {
+            it.groupValues[1] to placeholder.findAll(it.groupValues[2]).map { match -> match.value }.sorted().toList()
+        }
+        assertEquals("EN/AR format placeholders must match 100%", formats(enFile), formats(arFile))
     }
 
     @Test @Config(sdk = [34])
