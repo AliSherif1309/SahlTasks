@@ -187,4 +187,21 @@
     <string name="health_background_hint">على أجهزة هونر والأجهزة المشابهة، اسمح بالتشغيل التلقائي والعمل في الخلفية لسهل مهام من إعدادات البطارية.</string>
     <string name="health_adhan">ربط سهل أذان</string>
     <string name="repeat_invalid_date">اختر تاريخًا ضمن نطاق التقويم الهجري المدعوم.</string>
+    <string name="update_section">التحديثات</string>
+    <string name="update_version">الإصدار الحالي: %1$s</string>
+    <string name="update_check_prompt">تحقق من أحدث إصدار على GitHub</string>
+    <string name="update_check">التحقق من التحديثات</string>
+    <string name="update_checking">جارٍ التحقق...</string>
+    <string name="update_current">التطبيق محدّث</string>
+    <string name="update_available">تحديث متاح: %1$s</string>
+    <string name="update_error">تعذر التحقق من التحديث أو تنزيله. تحقق من الاتصال وحاول مجددًا.</string>
+    <string name="update_auto">التحقق التلقائي من التحديثات</string>
+    <string name="update_on">مفعّل</string>
+    <string name="update_off">متوقف</string>
+    <string name="update_later">لاحقًا</string>
+    <string name="update_now">حدّث الآن</string>
+    <string name="update_downloading">جارٍ تنزيل التحديث...</string>
+    <string name="update_progress">جارٍ التنزيل: %1$d%%</string>
+    <string name="update_open_browser">يمكنك فتح صفحة الإصدار وتنزيله من هناك.</string>
+    <string name="update_browser">فتح صفحة الإصدار</string>
 </resources>

@@ -26,6 +26,7 @@ class SettingsActivity : SahlActivity() {
         private const val REQ_IMPORT_BACKUP = 104
     }
 
+    private lateinit var updates: AppUpdates
     private lateinit var repo: TaskRepo
     private lateinit var sync: FolderSyncManager
     private lateinit var toolsHub: TasksToolsHub
@@ -37,6 +38,7 @@ class SettingsActivity : SahlActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        updates = AppUpdates(this)
         repo = TaskRepo.get(this)
         sync = FolderSyncManager.get(this)
         toolsHub = TasksToolsHub(this, sync) { launchSaf(sync.pickFolderIntent(), REQ_SYNC_FOLDER) }
@@ -101,6 +103,28 @@ class SettingsActivity : SahlActivity() {
         syncCard.addView(syncActionsBox, SahlUi.lp())
         body.addView(syncCard, SahlUi.lp(bottom = dp(16)))
 
+        // ---- Updates ----
+        body.addView(sectionHeader(R.string.update_section))
+        val updateCard = SahlUi.card(this, p)
+        updateCard.addView(SahlUi.label(this, getString(R.string.update_version, BuildConfig.VERSION_NAME), p, 13f, color = p.muted))
+        val status = SahlUi.label(this, getString(R.string.update_check_prompt), p, 13f, color = p.muted)
+        val checkRow = SahlUi.sheetRow(this, p, getString(R.string.update_check), R.drawable.ic_settings) { updates.check(true) }
+        updateCard.addView(checkRow)
+        updateCard.addView(status)
+        updates.onStatus = { status.text = it }
+        val toggleContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun renderToggle() {
+            toggleContainer.removeAllViews()
+            toggleContainer.addView(SahlUi.sheetRow(this, p, getString(R.string.update_auto), 0,
+                trailing = getString(if (Updater.automatic(this)) R.string.update_on else R.string.update_off)) {
+                Updater.setAutomatic(this, !Updater.automatic(this)); renderToggle()
+            })
+            SahlUi.applyFont(toggleContainer)
+        }
+        renderToggle()
+        updateCard.addView(toggleContainer)
+        body.addView(updateCard, SahlUi.lp(bottom = dp(16)))
+
         // ---- Import & Backup ----
         body.addView(sectionHeader(R.string.section_data))
         val dataCard = SahlUi.card(this, p, padDp = 8)
@@ -130,8 +154,14 @@ class SettingsActivity : SahlActivity() {
 
     override fun onResume() {
         super.onResume()
+        updates.onResume()
         toolsHub.refresh()
         TaskScheduler.requestRefresh(this)
+    }
+
+    override fun onPause() {
+        updates.onPause()
+        super.onPause()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

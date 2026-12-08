@@ -126,6 +126,21 @@ class LaunchSmokeTest {
         crash.pause().stop().destroy()
     }
 
+    @Test @Config(sdk = [30, 34])
+    fun settingsShowsUpdatesInBothLanguagesAndThemes() {
+        val app = RuntimeEnvironment.getApplication()
+        for (lang in listOf("en", "ar")) for (theme in listOf("light", "dark")) {
+            SahlUi.prefs(app).edit().putString("lang", lang).putString("theme", theme).commit()
+            val ctrl = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+            val activity = ctrl.get()
+            val labels = descendants(activity.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            assertTrue(labels.contains(activity.getString(R.string.update_section)))
+            assertTrue(labels.contains(activity.getString(R.string.update_check)))
+            assertTrue(labels.contains(activity.getString(R.string.update_auto)))
+            ctrl.pause().stop().destroy()
+        }
+    }
+
     @Test @Config(sdk = [34])
     fun enAndArStringsHaveExactKeyParity() {
         val keyRe = Regex("""<string\s+name="([^"]+)"""")
