@@ -24,7 +24,8 @@ class LaunchSmokeTest {
         // Exercise rotation persistence
         val state = Bundle()
         ctrl.saveInstanceState(state).pause().stop().destroy()
-        val rotated = Robolectric.buildActivity(MainActivity::class.java).setup(state)
+        val rotated = Robolectric.buildActivity(MainActivity::class.java)
+            .create(state).start().restoreInstanceState(state).resume().visible()
         assertNotNull(rotated.get().window.decorView)
         rotated.pause().stop().destroy()
     }
@@ -61,7 +62,8 @@ class LaunchSmokeTest {
         assertNotNull(ctrl.get().window.decorView)
         val state = Bundle()
         ctrl.saveInstanceState(state).pause().stop().destroy()
-        val rotated = Robolectric.buildActivity(TaskDetailActivity::class.java, intent).setup(state)
+        val rotated = Robolectric.buildActivity(TaskDetailActivity::class.java, intent)
+            .create(state).start().restoreInstanceState(state).resume().visible()
         assertNotNull(rotated.get().window.decorView)
         rotated.pause().stop().destroy()
     }
