@@ -56,7 +56,7 @@ jobs:
           if-no-files-found: error
       - name: Prepare Sahl release signing
         id: signing
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/verify-ticktick-signed-release'))
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
@@ -103,9 +103,10 @@ jobs:
         if: steps.signing.outputs.available == 'true'
         with:
           tag_name: v1.${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: 21eb649569a25a9d7f32c6f07deb53669c9c270a
           name: Sahl Tasks v1.${{ github.run_number }}
           files: SahlTasks-v1.${{ github.run_number }}.apk
           generate_release_notes: true
           fail_on_unmatched_files: true
-          make_latest: true
+          prerelease: true
+          make_latest: false
