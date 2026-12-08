@@ -32,9 +32,14 @@ jobs:
           set -o pipefail
           bash gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon 2>&1 | tee gradle.log || {
             echo "=== FAILURE SUMMARY ==="
-            grep -E "^(e: |FAILURE:|> Task |.*FAILED|.*Error:|.*Exception|.*AssertionError)" gradle.log | tail -n 30 | while IFS= read -r line; do
+            grep -E "(^e: |FAILED|FAILURE:|Error:|Exception|AssertionError|What went wrong:|^\* )" gradle.log | tail -n 10 | while IFS= read -r line; do
               echo "::error::${line}"
             done
+            if [ -f app/build/reports/lint-results-debug.txt ]; then
+              grep -E "Error:" app/build/reports/lint-results-debug.txt | head -n 5 | while IFS= read -r line; do
+                echo "::error::LINT ${line}"
+              done
+            fi
             exit 1
           }
       - name: Verify offline Thmanyah font assets in APK
