@@ -28,6 +28,9 @@ import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 
 /**
  * Main task list screen: slide-in navigation drawer (smart views + custom lists), live search,
@@ -691,6 +694,24 @@ class MainActivity : SahlActivity() {
 
     private fun toggleComplete(t: Task) {
         val next = !t.isCompleted
+        if (next && t.recurrenceRule.isNotEmpty()) {
+            repo.completeRecurring(t) { successor, stamp ->
+                reload()
+                val day = successor?.dueDateEpochDay
+                if (day != null) {
+                    val locale = resources.configuration.locales[0] ?: Locale.getDefault()
+                    val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+                        .format(LocalDate.ofEpochDay(day))
+                    showBanner(getString(R.string.next_occurrence, date), getString(R.string.undo)) {
+                        repo.undoRecurring(t.id, stamp) { undone ->
+                            reload()
+                            if (!undone) showBanner(getString(R.string.undo_unavailable))
+                        }
+                    }
+                } else showBanner(getString(R.string.task_completed_msg))
+            }
+            return
+        }
         repo.setCompleted(t, next) {
             reload()
             val message = getString(if (next) R.string.task_completed_msg else R.string.task_reopened_msg)
