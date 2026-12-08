@@ -99,10 +99,13 @@ class MainActivity : SahlActivity() {
     private lateinit var drawerPanel: LinearLayout
     private lateinit var drawerContent: LinearLayout
 
+    private lateinit var updates: AppUpdates
     private lateinit var adapter: TaskAdapter
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Updater.clean(this)
+        updates = AppUpdates(this)
         repo = TaskRepo.get(this)
         sync = FolderSyncManager.get(this)
 
@@ -318,8 +321,15 @@ class MainActivity : SahlActivity() {
         quickInput.post { getSystemService(InputMethodManager::class.java).showSoftInput(quickInput, InputMethodManager.SHOW_IMPLICIT) }
     }
 
+    override fun onPause() {
+        updates.onPause()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        updates.onResume()
+        updates.check(false)
         syncBtn.visibility = if (sync.isConnected) View.VISIBLE else View.GONE
         reload()
         TaskScheduler.requestRefresh(this)
