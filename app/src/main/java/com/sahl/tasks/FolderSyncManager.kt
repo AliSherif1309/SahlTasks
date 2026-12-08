@@ -1,5 +1,6 @@
 package com.sahl.tasks
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -19,6 +20,7 @@ class FolderSyncManager private constructor(private val app: Context) {
         const val ACTION_FOLDER_CHANGED = "com.sahl.sync.ACTION_FOLDER_CHANGED"
         const val EXTRA_FOLDER_URI = "folder_uri"
         const val SAHL_SYNC_PACKAGE = "com.aly.sahlsync"
+        private const val SAHL_SYNC_RECEIVER = "com.aly.sahlsync.FolderChangedReceiver"
         const val DEBOUNCE_MS = 1500L
         private const val PREFS = "sahl_tasks_sync"
         private const val MAX_FILE_BYTES = 32 * 1024 * 1024
@@ -160,10 +162,12 @@ class FolderSyncManager private constructor(private val app: Context) {
     }
 
     /** Optional nudge so Sahl Sync can upload immediately (same-key Sahl Union apps only). */
-    private fun broadcastChanged(tree: Uri) {
+    internal fun broadcastChanged(tree: Uri) {
         runCatching {
             app.sendBroadcast(
-                Intent(ACTION_FOLDER_CHANGED).setPackage(SAHL_SYNC_PACKAGE).putExtra(EXTRA_FOLDER_URI, tree.toString()),
+                Intent(ACTION_FOLDER_CHANGED)
+                    .setComponent(ComponentName(SAHL_SYNC_PACKAGE, SAHL_SYNC_RECEIVER))
+                    .putExtra(EXTRA_FOLDER_URI, tree.toString()),
                 SahlCore.UNION,
             )
         }
