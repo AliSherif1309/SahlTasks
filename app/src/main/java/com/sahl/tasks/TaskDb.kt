@@ -10,7 +10,6 @@ import android.os.Looper
 import android.util.Log
 import java.time.Instant
 import java.time.ZoneId
-import java.util.UUID
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -133,7 +132,7 @@ class TaskDb(
                 }
                 parts?.drop(1)?.forEachIndexed { index, part ->
                     // The same collapsed row yields the same child IDs on every device.
-                    val id = UUID.nameUUIDFromBytes("sahl-tasks:checklist-repair:${item.id}:${index + 1}".toByteArray(Charsets.UTF_8)).toString()
+                    val id = Ids.checklistRepairChild(item.id, index + 1)
                     if (id !in existingIds) {
                         val child = ChecklistItem(id, taskId, part.text, part.done, order++, stamp)
                         db.insertOrThrow("checklist_items", null, values(child))

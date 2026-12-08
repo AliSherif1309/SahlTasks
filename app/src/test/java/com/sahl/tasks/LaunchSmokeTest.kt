@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
+import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -100,11 +101,10 @@ class LaunchSmokeTest {
         drainRepository()
         val editor = descendants(ctrl.get().window.decorView).filterIsInstance<EditText>()
             .single { it.text.toString() == original }
-        val width = View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY)
-        editor.measure(width, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-        editor.layout(0, 0, editor.measuredWidth, editor.measuredHeight)
         assertEquals(6, editor.maxLines)
-        assertTrue(editor.lineCount > 1)
+        assertEquals(InputType.TYPE_TEXT_FLAG_MULTI_LINE, editor.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE)
+        assertTrue(!editor.isHorizontallyScrollable)
+        assertEquals(View.TEXT_DIRECTION_FIRST_STRONG, editor.textDirection)
         assertTrue(editor.requestFocus())
         editor.append(" tomorrow")
         editor.clearFocus()

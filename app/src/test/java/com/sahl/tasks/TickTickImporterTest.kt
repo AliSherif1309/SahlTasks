@@ -112,6 +112,23 @@ class TickTickImporterTest {
     }
 
     @Test
+    fun reimportKeepsTheIdsUsedByTheUpgradeForExistingChecklistRows() {
+        val header = "List Name,Title,Content,taskId\n"
+        val legacyIds = TickTickImporter.import(
+            header + "Inbox,Travel,\"▫Before\n▪الرحلة\n▫After\",travel", emptyList(),
+        ).checklistItems.map { it.id }
+        val result = TickTickImporter.import(
+            header + "Inbox,Travel,\"▫Before\n▪الرحلة\r▫خط eSim ▪ Pack\n▫After\",travel", emptyList(),
+        )
+        val collapsedId = legacyIds[1]
+        assertEquals(listOf(legacyIds[0], collapsedId, Ids.checklistRepairChild(collapsedId, 1),
+            Ids.checklistRepairChild(collapsedId, 2), legacyIds[2]),
+            result.checklistItems.map { it.id })
+        assertEquals(listOf("Before" to false, "الرحلة" to true, "خط eSim" to false,
+            "Pack" to true, "After" to false), result.checklistItems.map { it.text to it.isDone })
+    }
+
+    @Test
     fun reusesExistingListsCaseInsensitivelyAndProducesStableIds() {
         val existing = listOf(TaskList("existing-work", "work"))
         val r1 = TickTickImporter.import(sampleTickTickCsv, existingLists = existing, now = 1000L, zone = ZoneOffset.UTC)

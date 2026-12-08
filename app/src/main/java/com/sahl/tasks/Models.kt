@@ -81,6 +81,9 @@ val LIST_COLORS = listOf("#1E8A70", "#0B5D4B", "#D4AF37", "#3A7BD5", "#8E5BD0", 
 
 object Ids {
     fun uuid(): String = UUID.randomUUID().toString()
+
+    fun checklistRepairChild(parentItemId: String, index: Int): String =
+        UUID.nameUUIDFromBytes("sahl-tasks:checklist-repair:$parentItemId:$index".toByteArray(Charsets.UTF_8)).toString()
 }
 
 object Tags {

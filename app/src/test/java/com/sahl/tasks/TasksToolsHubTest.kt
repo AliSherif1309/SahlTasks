@@ -57,7 +57,7 @@ class TasksToolsHubTest {
             assertEquals(30, db.task("old")?.reminderOffsetMin)
             assertEquals("DAILY:3", db.task("old")?.recurrenceRule)
             assertEquals("MAGHRIB:+10", db.task("old")?.prayerAnchor)
-            assertEquals(2, db.readableDatabase.version)
+            assertEquals(TaskDb.VERSION, db.readableDatabase.version)
         }
     }
 
