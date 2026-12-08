@@ -53,6 +53,22 @@ data class ChecklistItem(
     val deletedAt: Long = 0,
 )
 
+enum class HabitFrequency { DAILY, WEEKDAYS, WEEKLY_TARGET }
+enum class HabitGoal { CHECK, COUNT }
+
+data class Habit(
+    val id: String, val name: String, val notes: String = "",
+    val frequencyType: HabitFrequency = HabitFrequency.DAILY, val weekdaysCsv: String = "",
+    val weeklyTarget: Int = 1, val goalType: HabitGoal = HabitGoal.CHECK, val targetCount: Int = 1,
+    val unitLabel: String = "", val colorHex: String = DEFAULT_LIST_COLOR,
+    val reminderTimeMin: Int? = null, val prayerAnchor: String = "", val isArchived: Boolean = false,
+    val sortOrder: Long = 0, val createdAt: Long = 0, val updatedAt: Long = 0, val deletedAt: Long = 0,
+)
+data class HabitLog(
+    val habitId: String, val epochDay: Long, val value: Int = 0, val note: String = "",
+    val updatedAt: Long = 0, val deletedAt: Long = 0,
+) { val id: String get() = "${habitId}_$epochDay" }
+
 /** Complete data set (tombstones included) — the unit of folder sync and JSON backup. */
 data class Snapshot(
     val deviceId: String,
@@ -62,9 +78,11 @@ data class Snapshot(
     val checklistItems: List<ChecklistItem>,
     val schemaVersion: Int = SCHEMA_VERSION,
     val appId: String = APP_ID,
+    val habits: List<Habit> = emptyList(),
+    val habitLogs: List<HabitLog> = emptyList(),
 ) {
     companion object {
-        const val SCHEMA_VERSION = 2
+        const val SCHEMA_VERSION = 3
         const val APP_ID = "com.sahl.tasks"
     }
 }

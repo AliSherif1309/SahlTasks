@@ -39,6 +39,8 @@ object FolderSyncEngine {
         put("lists", JSONArray().apply { s.lists.forEach { put(listJson(it)) } })
         put("tasks", JSONArray().apply { s.tasks.forEach { put(taskJson(it)) } })
         put("checklistItems", JSONArray().apply { s.checklistItems.forEach { put(itemJson(it)) } })
+        put("habits", JSONArray().apply { s.habits.forEach { put(habitJson(it)) } })
+        put("habitLogs", JSONArray().apply { s.habitLogs.forEach { put(logJson(it)) } })
     }
 
     fun listJson(l: TaskList) = JSONObject().apply {
@@ -60,6 +62,19 @@ object FolderSyncEngine {
     fun itemJson(i: ChecklistItem) = JSONObject().apply {
         put("id", i.id); put("taskId", i.taskId); put("text", i.text); put("isDone", i.isDone)
         put("sortOrder", i.sortOrder); put("updatedAt", i.updatedAt); put("deletedAt", i.deletedAt)
+    }
+
+    fun habitJson(h: Habit) = JSONObject().apply {
+        put("id", h.id); put("name", h.name); put("notes", h.notes); put("frequencyType", h.frequencyType.name)
+        put("weekdaysCsv", h.weekdaysCsv); put("weeklyTarget", h.weeklyTarget); put("goalType", h.goalType.name)
+        put("targetCount", h.targetCount); put("unitLabel", h.unitLabel); put("colorHex", h.colorHex)
+        put("reminderTimeMin", h.reminderTimeMin ?: JSONObject.NULL); put("prayerAnchor", h.prayerAnchor)
+        put("isArchived", h.isArchived); put("sortOrder", h.sortOrder); put("createdAt", h.createdAt)
+        put("updatedAt", h.updatedAt); put("deletedAt", h.deletedAt)
+    }
+    fun logJson(l: HabitLog) = JSONObject().apply {
+        put("id", l.id); put("habitId", l.habitId); put("epochDay", l.epochDay); put("value", l.value)
+        put("note", l.note); put("updatedAt", l.updatedAt); put("deletedAt", l.deletedAt)
     }
 
     /** Thrown for structurally invalid snapshots (wrong app, schema or missing fields). */
@@ -99,9 +114,20 @@ object FolderSyncEngine {
                     sortOrder = j.optLong("sortOrder"), updatedAt = j.getLong("updatedAt"), deletedAt = j.optLong("deletedAt"),
                 )
             }
+            val habits = (o.optJSONArray("habits") ?: JSONArray()).objects().map { j ->
+                Habit(j.reqId(), j.getString("name"), j.optString("notes", ""), HabitFrequency.valueOf(j.getString("frequencyType")),
+                    j.optString("weekdaysCsv", ""), j.optInt("weeklyTarget", 1), HabitGoal.valueOf(j.getString("goalType")),
+                    j.optInt("targetCount", 1), j.optString("unitLabel", ""), j.optString("colorHex", DEFAULT_LIST_COLOR),
+                    j.optNullableLong("reminderTimeMin")?.toInt(), j.optString("prayerAnchor", ""), j.optBoolean("isArchived"),
+                    j.optLong("sortOrder"), j.optLong("createdAt"), j.getLong("updatedAt"), j.optLong("deletedAt"))
+            }
+            val logs = (o.optJSONArray("habitLogs") ?: JSONArray()).objects().map { j ->
+                HabitLog(j.getString("habitId"), j.getLong("epochDay"), j.getInt("value"), j.optString("note", ""),
+                    j.getLong("updatedAt"), j.optLong("deletedAt")).also { if (j.reqId() != it.id) throw InvalidSnapshot("Invalid habit log id") }
+            }
             return Snapshot(
                 deviceId = o.optString("deviceId", ""), exportedAt = o.optLong("exportedAt"),
-                lists = lists, tasks = tasks, checklistItems = items,
+                lists = lists, tasks = tasks, checklistItems = items, habits = habits, habitLogs = logs,
             )
         } catch (e: InvalidSnapshot) {
             throw e
@@ -126,8 +152,10 @@ object FolderSyncEngine {
         val changedLists: List<TaskList>,
         val changedTasks: List<Task>,
         val changedItems: List<ChecklistItem>,
+        val changedHabits: List<Habit>,
+        val changedLogs: List<HabitLog>,
     ) {
-        val changed: Boolean get() = changedLists.isNotEmpty() || changedTasks.isNotEmpty() || changedItems.isNotEmpty()
+        val changed: Boolean get() = changedLists.isNotEmpty() || changedTasks.isNotEmpty() || changedItems.isNotEmpty() || changedHabits.isNotEmpty() || changedLogs.isNotEmpty()
     }
 
     private class Candidate<T>(val record: T, val deviceId: String, val updatedAt: Long, val deletedAt: Long, val canon: String)
@@ -171,7 +199,9 @@ object FolderSyncEngine {
             { taskJson(it).toString() })
         val (items, ci) = mergeKind(local.checklistItems, local.deviceId, valid, { it.checklistItems }, { it.id }, { it.updatedAt },
             { it.deletedAt }, { itemJson(it).toString() })
-        val merged = Snapshot(local.deviceId, now, lists.sortedBy { it.id }, tasks.sortedBy { it.id }, items.sortedBy { it.id })
-        return MergeResult(merged, cl, ct, ci)
+        val (habits, ch) = mergeKind(local.habits, local.deviceId, valid, { it.habits }, { it.id }, { it.updatedAt }, { it.deletedAt }, { habitJson(it).toString() })
+        val (logs, cg) = mergeKind(local.habitLogs, local.deviceId, valid, { it.habitLogs }, { it.id }, { it.updatedAt }, { it.deletedAt }, { logJson(it).toString() })
+        val merged = Snapshot(local.deviceId, now, lists.sortedBy { it.id }, tasks.sortedBy { it.id }, items.sortedBy { it.id }, habits = habits.sortedBy { it.id }, habitLogs = logs.sortedBy { it.id })
+        return MergeResult(merged, cl, ct, ci, ch, cg)
     }
 }

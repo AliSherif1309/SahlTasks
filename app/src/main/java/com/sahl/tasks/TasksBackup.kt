@@ -2,7 +2,7 @@ package com.sahl.tasks
 
 /**
  * Full JSON backup / restore format (`sahl-tasks-backup.json`). It is the same document as a sync
- * snapshot, validated strictly on import: `appId == "com.sahl.tasks"`, `schemaVersion in 1..2`, all
+ * snapshot, validated strictly on import: `appId == "com.sahl.tasks"`, `schemaVersion in 1..3`, all
  * required fields present, and checklist items / tasks referencing known parents.
  */
 object TasksBackup {
@@ -21,12 +21,16 @@ object TasksBackup {
             throw BackupException(e.message ?: "Invalid backup", e)
         }
         val ids = HashSet<String>()
-        (s.lists.map { it.id } + s.tasks.map { it.id } + s.checklistItems.map { it.id }).forEach {
+        (s.lists.map { it.id } + s.tasks.map { it.id } + s.checklistItems.map { it.id } + s.habits.map { it.id } + s.habitLogs.map { it.id }).forEach {
             if (!ids.add(it)) throw BackupException("Duplicate id: $it")
         }
         val taskIds = s.tasks.map { it.id }.toSet()
         s.checklistItems.firstOrNull { it.deletedAt == 0L && it.taskId !in taskIds }?.let {
             throw BackupException("Checklist item ${it.id} references a missing task")
+        }
+        val habitIds = s.habits.map { it.id }.toSet()
+        s.habitLogs.firstOrNull { it.deletedAt == 0L && it.habitId !in habitIds }?.let {
+            throw BackupException("Habit log ${it.id} references a missing habit")
         }
         return s
     }
@@ -52,6 +56,11 @@ object TasksBackup {
         val tl = current.lists.filter { it.id !in keepL && it.deletedAt == 0L }.map { it.copy(deletedAt = now, updatedAt = now) }
         val tt = current.tasks.filter { it.id !in keepT && it.deletedAt == 0L }.map { it.copy(deletedAt = now, updatedAt = now) }
         val ti = current.checklistItems.filter { it.id !in keepI && it.deletedAt == 0L }.map { it.copy(deletedAt = now, updatedAt = now) }
-        return Snapshot(current.deviceId, now, bl + tl, bt + tt, bi + ti)
+        val bh = backup.habits.map { it.copy(updatedAt = now) }
+        val bg = backup.habitLogs.map { it.copy(updatedAt = now) }
+        val keepH = bh.map { it.id }.toSet(); val keepG = bg.map { it.id }.toSet()
+        val th = current.habits.filter { it.id !in keepH && it.deletedAt == 0L }.map { it.copy(deletedAt = now, updatedAt = now) }
+        val tg = current.habitLogs.filter { it.id !in keepG && it.deletedAt == 0L }.map { it.copy(deletedAt = now, updatedAt = now) }
+        return Snapshot(current.deviceId, now, bl + tl, bt + tt, bi + ti, habits = bh + th, habitLogs = bg + tg)
     }
 }
