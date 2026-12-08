@@ -84,6 +84,35 @@ class LaunchSmokeTest {
     @Test @Config(sdk = [34])
     fun taskDetailActivityBootsApi34() = bootDetailWithUnlimitedChecklist()
 
+    @Test @Config(sdk = [34])
+    fun checklistEditorWrapsMixedDirectionTextAndSavesOnFocusLoss() {
+        val app = RuntimeEnvironment.getApplication()
+        SahlUi.prefs(app).edit().putString("lang", "ar").commit()
+        val repo = TaskRepo.get(app)
+        val taskId = Ids.uuid()
+        val itemId = Ids.uuid()
+        val original = "الرحلة نفسها 3600 مع خط eSim وحجز الفندق ورقم الرحلة قبل المغادرة"
+        repo.db.upsert(Task(taskId, title = "السفر"))
+        repo.db.upsert(ChecklistItem(itemId, taskId, original))
+
+        val intent = Intent(app, TaskDetailActivity::class.java).putExtra(TaskDetailActivity.EXTRA_TASK_ID, taskId)
+        val ctrl = Robolectric.buildActivity(TaskDetailActivity::class.java, intent).setup()
+        drainRepository()
+        val editor = descendants(ctrl.get().window.decorView).filterIsInstance<EditText>()
+            .single { it.text.toString() == original }
+        val width = View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY)
+        editor.measure(width, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        editor.layout(0, 0, editor.measuredWidth, editor.measuredHeight)
+        assertEquals(6, editor.maxLines)
+        assertTrue(editor.lineCount > 1)
+        assertTrue(editor.requestFocus())
+        editor.append(" tomorrow")
+        editor.clearFocus()
+        drainRepository()
+        assertEquals("$original tomorrow", repo.db.checklist(taskId).single().text)
+        ctrl.pause().stop().destroy()
+    }
+
     @Test @Config(sdk = [30, 34])
     fun settingsAndCrashActivitiesBootCleanly() {
         val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup()

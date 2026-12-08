@@ -20,6 +20,8 @@ import java.util.UUID
  */
 object TickTickImporter {
     private val INBOX_NAMES = setOf("", "inbox", "صندوق الوارد", "الوارد")
+    private val contentBreaks = Regex("\\r\\n|[\\r\\n\\u2028\\u2029]")
+    private val checklistMarkers = Regex("[▫▪]")
 
     data class Result(
         val newLists: List<TaskList>,
@@ -45,12 +47,15 @@ object TickTickImporter {
             if (quoted) {
                 if (c == '"') {
                     if (i + 1 < text.length && text[i + 1] == '"') { field.append('"'); i++ } else quoted = false
+                } else if (c == '\r') {
+                    field.append('\n')
+                    if (i + 1 < text.length && text[i + 1] == '\n') i++
                 } else field.append(c)
             } else when (c) {
                 '"' -> if (field.isEmpty() && !fieldStarted) { quoted = true; fieldStarted = true } else field.append(c)
                 ',' -> { row.add(field.toString()); field.setLength(0); fieldStarted = false }
-                '\r' -> {}
-                '\n' -> {
+                '\r', '\n' -> {
+                    if (c == '\r' && i + 1 < text.length && text[i + 1] == '\n') i++
                     row.add(field.toString()); field.setLength(0); fieldStarted = false
                     rows.add(row); row = ArrayList()
                 }
@@ -108,6 +113,22 @@ object TickTickImporter {
 
     data class ChecklistLine(val text: String, val done: Boolean)
 
+    /** An unmarked prefix keeps the state of the item it came from. */
+    internal fun splitChecklistMarkers(text: String, leadingDone: Boolean): List<ChecklistLine> = buildList {
+        var start = 0
+        var done = leadingDone
+        fun addSegment(end: Int) {
+            val segment = text.substring(start, end).trim()
+            if (segment.isNotEmpty()) add(ChecklistLine(segment, done))
+        }
+        for (marker in checklistMarkers.findAll(text)) {
+            addSegment(marker.range.first)
+            start = marker.range.last + 1
+            done = marker.value == "▪"
+        }
+        addSegment(text.length)
+    }
+
     /**
      * Splits TickTick `Content` into notes and checklist lines. TickTick exports checklist items as
      * `▫text` (open) / `▪text` (done); Markdown `- [ ]` / `- [x]` lines are accepted too.
@@ -115,16 +136,17 @@ object TickTickImporter {
     fun splitContent(content: String): Pair<String, List<ChecklistLine>> {
         val notes = ArrayList<String>()
         val items = ArrayList<ChecklistLine>()
-        for (line in content.replace("\r\n", "\n").split('\n')) {
-            val t = line.trimStart()
-            val item = when {
-                t.startsWith("▫") -> ChecklistLine(t.substring(1).trim(), false)
-                t.startsWith("▪") -> ChecklistLine(t.substring(1).trim(), true)
-                t.startsWith("- [ ]") || t.startsWith("* [ ]") -> ChecklistLine(t.substring(5).trim(), false)
-                t.startsWith("- [x]", true) || t.startsWith("* [x]", true) -> ChecklistLine(t.substring(5).trim(), true)
-                else -> null
+        for (line in content.split(contentBreaks)) {
+            val trimmed = line.trimStart()
+            when {
+                trimmed.startsWith("- [ ]") || trimmed.startsWith("* [ ]") ->
+                    items.addAll(splitChecklistMarkers(trimmed.substring(5), leadingDone = false))
+                trimmed.startsWith("- [x]", true) || trimmed.startsWith("* [x]", true) ->
+                    items.addAll(splitChecklistMarkers(trimmed.substring(5), leadingDone = true))
+                checklistMarkers.containsMatchIn(line) ->
+                    items.addAll(splitChecklistMarkers(line, leadingDone = false))
+                else -> notes.add(line)
             }
-            if (item != null) { if (item.text.isNotEmpty()) items.add(item) } else notes.add(line)
         }
         return notes.joinToString("\n").trim('\n', ' ') to items
     }
