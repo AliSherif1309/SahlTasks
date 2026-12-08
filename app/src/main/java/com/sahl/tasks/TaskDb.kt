@@ -19,10 +19,13 @@ import java.util.concurrent.Executors
  *
  * All methods are synchronous and must run on [TaskRepo]'s single background thread.
  */
-class TaskDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
+class TaskDb(
+    context: Context,
+    private val onChecklistRepair: (Long) -> Unit = { stamp -> TaskRepo.get(context).onChecklistRepair(stamp) },
+) : SQLiteOpenHelper(context, NAME, null, VERSION) {
     companion object {
         const val NAME = "sahl_tasks.db"
-        const val VERSION = 2
+        const val VERSION = 3
         private val PHASE_TWO_COLUMNS = listOf(
             "reminder_offset_min INTEGER NOT NULL DEFAULT -1",
             "recurrence_rule TEXT NOT NULL DEFAULT ''",
@@ -31,6 +34,8 @@ class TaskDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) 
     }
 
     init { setWriteAheadLoggingEnabled(true) }
+
+    private var checklistRepairStamp: Long? = null
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(false) // tombstones + out-of-order sync arrivals; integrity is logical
@@ -81,6 +86,62 @@ class TaskDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) 
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) addPhaseTwoColumns(db)
+        if (oldVersion < 3) checklistRepairStamp = repairCollapsedChecklistItems(db)
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        // SQLiteOpenHelper commits the migration before calling onOpen.
+        val stamp = checklistRepairStamp ?: return
+        checklistRepairStamp = null
+        onChecklistRepair(stamp)
+    }
+
+    private fun repairCollapsedChecklistItems(db: SQLiteDatabase): Long? {
+        val collapsed = db.rawQuery(
+            """SELECT * FROM checklist_items
+                WHERE deleted_at = 0 AND (instr(text, '▪') > 0 OR instr(text, '▫') > 0)""",
+            null,
+        ).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.toItem()) }
+        }
+        val repairs = collapsed.mapNotNull { item ->
+            val parts = TickTickImporter.splitChecklistMarkers(item.text, item.isDone)
+            parts.takeIf { it.isNotEmpty() }?.let { item to it }
+        }.groupBy { (item, _) -> item.taskId }
+
+        var latestStamp: Long? = null
+        for ((taskId, taskRepairs) in repairs) {
+            val partsById = taskRepairs.associate { (item, parts) -> item.id to parts }
+            val existing = db.rawQuery(
+                "SELECT * FROM checklist_items WHERE task_id = ? ORDER BY sort_order, rowid",
+                arrayOf(taskId),
+            ).use { cursor ->
+                buildList { while (cursor.moveToNext()) add(cursor.toItem()) }
+            }
+            val existingIds = existing.map { it.id }.toHashSet()
+            val stamp = maxOf(System.currentTimeMillis(), existing.maxOf { it.updatedAt } + 1)
+            var order = 0L
+            for (item in existing) {
+                if (item.deletedAt != 0L) continue
+                val parts = partsById[item.id]
+                val first = parts?.first()
+                val updated = item.copy(text = first?.text ?: item.text, isDone = first?.done ?: item.isDone, sortOrder = order++)
+                if (updated != item) {
+                    db.update("checklist_items", values(updated.copy(updatedAt = stamp)), "id = ?", arrayOf(item.id))
+                }
+                parts?.drop(1)?.forEachIndexed { index, part ->
+                    // The same collapsed row yields the same child IDs on every device.
+                    val id = Ids.checklistRepairChild(item.id, index + 1)
+                    if (id !in existingIds) {
+                        val child = ChecklistItem(id, taskId, part.text, part.done, order++, stamp)
+                        db.insertOrThrow("checklist_items", null, values(child))
+                    }
+                }
+            }
+            latestStamp = maxOf(latestStamp ?: 0L, stamp)
+        }
+        return latestStamp
     }
 
     private fun addPhaseTwoColumns(db: SQLiteDatabase) {
@@ -191,10 +252,10 @@ class TaskDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) 
  * delivered on the main thread. Local writes notify phase-two surfaces and the folder sync debounce.
  */
 class TaskRepo private constructor(val app: Context) {
-    val db = TaskDb(app)
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "sahl-tasks-db").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
     private var lastStamp = 0L
+    val db = TaskDb(app)
 
     companion object {
         @Volatile private var instance: TaskRepo? = null
@@ -212,6 +273,11 @@ class TaskRepo private constructor(val app: Context) {
         val now = System.currentTimeMillis()
         lastStamp = if (now > lastStamp) now else lastStamp + 1
         return lastStamp
+    }
+
+    internal fun onChecklistRepair(stamp: Long) {
+        synchronized(this) { lastStamp = maxOf(lastStamp, stamp) }
+        main.post { FolderSyncManager.get(app).scheduleExport() }
     }
 
     fun <T> io(work: (TaskDb) -> T, done: (T) -> Unit = {}, failed: (Throwable) -> Unit = {}) {

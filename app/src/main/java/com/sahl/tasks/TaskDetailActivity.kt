@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
 import android.text.format.DateFormat
 import android.view.Gravity
@@ -227,6 +228,7 @@ class TaskDetailActivity : SahlActivity() {
     }
 
     private fun flushTask(done: () -> Unit = {}) {
+        saveFocusedChecklistEdit()
         val current = task ?: return done()
         if (!dirty) return done()
         val newTitle = titleField.text?.toString()?.trim().orEmpty().ifEmpty { current.title }
@@ -427,6 +429,11 @@ class TaskDetailActivity : SahlActivity() {
 
         // Inline editable text
         val edit = EditText(this).apply {
+            tag = item.id
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            isSingleLine = false
+            setHorizontallyScrolling(false)
+            maxLines = 6
             setText(item.text)
             textSize = 14.5f
             setTextColor(if (item.isDone) p.muted else p.ink)
@@ -434,8 +441,8 @@ class TaskDetailActivity : SahlActivity() {
             background = null
             setPadding(dp(4), dp(6), dp(4), dp(6))
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
             imeOptions = EditorInfo.IME_ACTION_DONE
-            isSingleLine = true
             setOnFocusChangeListener { _, hasFocus ->
                 if (!hasFocus) commitItemEdit(item.id, text?.toString() ?: "")
             }
@@ -466,6 +473,7 @@ class TaskDetailActivity : SahlActivity() {
         val t = task ?: return
         val txt = addItemField.text?.toString()?.trim() ?: ""
         if (txt.isEmpty()) return
+        saveFocusedChecklistEdit()
         val nextOrder = (items.maxOfOrNull { it.sortOrder } ?: -1L) + 1L
         val item = ChecklistItem(Ids.uuid(), t.id, txt, isDone = false, sortOrder = nextOrder, updatedAt = repo.stamp())
         items.add(item)
@@ -477,10 +485,17 @@ class TaskDetailActivity : SahlActivity() {
 
     private fun toggleChecklistItem(idx: Int) {
         if (idx !in items.indices) return
+        saveFocusedChecklistEdit()
         val updated = items[idx].copy(isDone = !items[idx].isDone, updatedAt = repo.stamp())
         items[idx] = updated
         repo.saveItem(updated)
         renderChecklist()
+    }
+
+    private fun saveFocusedChecklistEdit() {
+        val edit = checklistContainer.findFocus() as? EditText ?: return
+        val id = edit.tag as? String ?: return
+        commitItemEdit(id, edit.text.toString())
     }
 
     private fun commitItemEdit(id: String, raw: String) {
@@ -495,6 +510,7 @@ class TaskDetailActivity : SahlActivity() {
 
     private fun moveItem(from: Int, to: Int) {
         if (from !in items.indices || to !in items.indices) return
+        saveFocusedChecklistEdit()
         val moved = items.removeAt(from)
         items.add(to, moved)
         items.forEachIndexed { i, it -> items[i] = it.copy(sortOrder = i.toLong()) }
@@ -504,6 +520,7 @@ class TaskDetailActivity : SahlActivity() {
 
     private fun removeItem(idx: Int) {
         if (idx !in items.indices) return
+        saveFocusedChecklistEdit()
         val removed = items.removeAt(idx)
         repo.deleteItem(removed)
         renderChecklist()

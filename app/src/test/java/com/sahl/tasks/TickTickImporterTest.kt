@@ -75,6 +75,60 @@ class TickTickImporterTest {
     }
 
     @Test
+    fun normalizesQuotedCrOnlyContentAndPreservesChecklistStates() {
+        val content = "▫مراية\r▪Book flights\r▫خط eSim"
+        val csv = "List Name,Title,Content,taskId\r\nInbox,Travel,\"$content\",travel\r"
+        assertEquals("▫مراية\n▪Book flights\n▫خط eSim", TickTickImporter.parseCsv(csv)[1][2])
+
+        val result = TickTickImporter.import(csv, emptyList())
+        assertEquals("", result.tasks.single().notes)
+        assertEquals(listOf("مراية" to false, "Book flights" to true, "خط eSim" to false),
+            result.checklistItems.map { it.text to it.isDone })
+    }
+
+    @Test
+    fun importsInlineMarkersWithAndWithoutALeadingMarker() {
+        val csv = """
+            List Name,Title,Content,taskId
+            Inbox,Kitchen,"طبخ للأطباق ▪ مراية ▪ خاتم هبة ▫ Drill",kitchen
+            Inbox,Travel,"▫ Travel plans ▪ الرحلة نفسها 3600 ▫ ▪ خط eSim",travel
+        """.trimIndent()
+        val result = TickTickImporter.import(csv, emptyList())
+        assertTrue(result.tasks.all { it.notes.isEmpty() })
+        assertEquals(listOf(
+            "طبخ للأطباق" to false, "مراية" to true, "خاتم هبة" to true, "Drill" to false,
+            "Travel plans" to false, "الرحلة نفسها 3600" to true, "خط eSim" to true,
+        ), result.checklistItems.map { it.text to it.isDone })
+        assertEquals(listOf(0L, 1L, 2L, 3L, 0L, 1L, 2L), result.checklistItems.map { it.sortOrder })
+    }
+
+    @Test
+    fun preservesProseAroundChecklistLinesWithMixedSeparators() {
+        val content = "Before\r\n▫الحجز ▪ Pay\u2028Between\r- [x] Pack ▫ Call\n▪Done\u2029بعد"
+        val (notes, items) = TickTickImporter.splitContent(content)
+        assertEquals("Before\nBetween\nبعد", notes)
+        assertEquals(listOf("الحجز" to false, "Pay" to true, "Pack" to true, "Call" to false, "Done" to true),
+            items.map { it.text to it.done })
+    }
+
+    @Test
+    fun reimportKeepsTheIdsUsedByTheUpgradeForExistingChecklistRows() {
+        val header = "List Name,Title,Content,taskId\n"
+        val legacyIds = TickTickImporter.import(
+            header + "Inbox,Travel,\"▫Before\n▪الرحلة\n▫After\",travel", emptyList(),
+        ).checklistItems.map { it.id }
+        val result = TickTickImporter.import(
+            header + "Inbox,Travel,\"▫Before\n▪الرحلة\r▫خط eSim ▪ Pack\n▫After\",travel", emptyList(),
+        )
+        val collapsedId = legacyIds[1]
+        assertEquals(listOf(legacyIds[0], collapsedId, Ids.checklistRepairChild(collapsedId, 1),
+            Ids.checklistRepairChild(collapsedId, 2), legacyIds[2]),
+            result.checklistItems.map { it.id })
+        assertEquals(listOf("Before" to false, "الرحلة" to true, "خط eSim" to false,
+            "Pack" to true, "After" to false), result.checklistItems.map { it.text to it.isDone })
+    }
+
+    @Test
     fun reusesExistingListsCaseInsensitivelyAndProducesStableIds() {
         val existing = listOf(TaskList("existing-work", "work"))
         val r1 = TickTickImporter.import(sampleTickTickCsv, existingLists = existing, now = 1000L, zone = ZoneOffset.UTC)

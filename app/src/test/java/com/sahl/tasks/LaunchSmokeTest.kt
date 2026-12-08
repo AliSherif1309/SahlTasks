@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
+import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -83,6 +84,34 @@ class LaunchSmokeTest {
 
     @Test @Config(sdk = [34])
     fun taskDetailActivityBootsApi34() = bootDetailWithUnlimitedChecklist()
+
+    @Test @Config(sdk = [34])
+    fun checklistEditorWrapsMixedDirectionTextAndSavesOnFocusLoss() {
+        val app = RuntimeEnvironment.getApplication()
+        SahlUi.prefs(app).edit().putString("lang", "ar").commit()
+        val repo = TaskRepo.get(app)
+        val taskId = Ids.uuid()
+        val itemId = Ids.uuid()
+        val original = "الرحلة نفسها 3600 مع خط eSim وحجز الفندق ورقم الرحلة قبل المغادرة"
+        repo.db.upsert(Task(taskId, title = "السفر"))
+        repo.db.upsert(ChecklistItem(itemId, taskId, original))
+
+        val intent = Intent(app, TaskDetailActivity::class.java).putExtra(TaskDetailActivity.EXTRA_TASK_ID, taskId)
+        val ctrl = Robolectric.buildActivity(TaskDetailActivity::class.java, intent).setup()
+        drainRepository()
+        val editor = descendants(ctrl.get().window.decorView).filterIsInstance<EditText>()
+            .single { it.text.toString() == original }
+        assertEquals(6, editor.maxLines)
+        assertEquals(InputType.TYPE_TEXT_FLAG_MULTI_LINE, editor.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE)
+        assertTrue(!editor.isHorizontallyScrollable)
+        assertEquals(View.TEXT_DIRECTION_FIRST_STRONG, editor.textDirection)
+        assertTrue(editor.requestFocus())
+        editor.append(" tomorrow")
+        editor.clearFocus()
+        drainRepository()
+        assertEquals("$original tomorrow", repo.db.checklist(taskId).single().text)
+        ctrl.pause().stop().destroy()
+    }
 
     @Test @Config(sdk = [30, 34])
     fun settingsAndCrashActivitiesBootCleanly() {

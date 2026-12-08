@@ -20,6 +20,8 @@ import java.util.UUID
  */
 object TickTickImporter {
     private val INBOX_NAMES = setOf("", "inbox", "صندوق الوارد", "الوارد")
+    private val contentBreaks = Regex("\\r\\n|[\\r\\n\\u2028\\u2029]")
+    private val checklistMarkers = Regex("[▫▪]")
 
     data class Result(
         val newLists: List<TaskList>,
@@ -32,7 +34,9 @@ object TickTickImporter {
 
     // ------------------------------------------------------------------ RFC 4180
 
-    fun parseCsv(input: String): List<List<String>> {
+    fun parseCsv(input: String): List<List<String>> = parseCsv(input, keepQuotedCr = false)
+
+    private fun parseCsv(input: String, keepQuotedCr: Boolean): List<List<String>> {
         val text = input.removePrefix("\uFEFF")
         val rows = ArrayList<List<String>>()
         var row = ArrayList<String>()
@@ -45,12 +49,16 @@ object TickTickImporter {
             if (quoted) {
                 if (c == '"') {
                     if (i + 1 < text.length && text[i + 1] == '"') { field.append('"'); i++ } else quoted = false
+                } else if (c == '\r') {
+                    val isCrLf = i + 1 < text.length && text[i + 1] == '\n'
+                    field.append(if (keepQuotedCr && !isCrLf) '\r' else '\n')
+                    if (isCrLf) i++
                 } else field.append(c)
             } else when (c) {
                 '"' -> if (field.isEmpty() && !fieldStarted) { quoted = true; fieldStarted = true } else field.append(c)
                 ',' -> { row.add(field.toString()); field.setLength(0); fieldStarted = false }
-                '\r' -> {}
-                '\n' -> {
+                '\r', '\n' -> {
+                    if (c == '\r' && i + 1 < text.length && text[i + 1] == '\n') i++
                     row.add(field.toString()); field.setLength(0); fieldStarted = false
                     rows.add(row); row = ArrayList()
                 }
@@ -108,25 +116,70 @@ object TickTickImporter {
 
     data class ChecklistLine(val text: String, val done: Boolean)
 
+    private data class ChecklistPrefix(val length: Int, val done: Boolean)
+    private data class ChecklistGroup(val id: String, val items: List<ChecklistLine>)
+
+    private fun checklistPrefix(line: String): ChecklistPrefix? = when {
+        line.startsWith("▫") -> ChecklistPrefix(1, false)
+        line.startsWith("▪") -> ChecklistPrefix(1, true)
+        line.startsWith("- [ ]") || line.startsWith("* [ ]") -> ChecklistPrefix(5, false)
+        line.startsWith("- [x]", true) || line.startsWith("* [x]", true) -> ChecklistPrefix(5, true)
+        else -> null
+    }
+
+    /** An unmarked prefix keeps the state of the item it came from. */
+    internal fun splitChecklistMarkers(text: String, leadingDone: Boolean): List<ChecklistLine> = buildList {
+        var start = 0
+        var done = leadingDone
+        fun addSegment(end: Int) {
+            val segment = text.substring(start, end).trim()
+            if (segment.isNotEmpty()) add(ChecklistLine(segment, done))
+        }
+        for (marker in checklistMarkers.findAll(text)) {
+            addSegment(marker.range.first)
+            start = marker.range.last + 1
+            done = marker.value == "▪"
+        }
+        addSegment(text.length)
+    }
+
     /**
      * Splits TickTick `Content` into notes and checklist lines. TickTick exports checklist items as
      * `▫text` (open) / `▪text` (done); Markdown `- [ ]` / `- [x]` lines are accepted too.
      */
     fun splitContent(content: String): Pair<String, List<ChecklistLine>> {
+        val (notes, groups) = readContent(content, "")
+        return notes to groups.flatMap { it.items }
+    }
+
+    private fun readContent(content: String, taskKey: String): Pair<String, List<ChecklistGroup>> {
         val notes = ArrayList<String>()
-        val items = ArrayList<ChecklistLine>()
-        for (line in content.replace("\r\n", "\n").split('\n')) {
-            val t = line.trimStart()
-            val item = when {
-                t.startsWith("▫") -> ChecklistLine(t.substring(1).trim(), false)
-                t.startsWith("▪") -> ChecklistLine(t.substring(1).trim(), true)
-                t.startsWith("- [ ]") || t.startsWith("* [ ]") -> ChecklistLine(t.substring(5).trim(), false)
-                t.startsWith("- [x]", true) || t.startsWith("* [x]", true) -> ChecklistLine(t.substring(5).trim(), true)
-                else -> null
+        val groups = ArrayList<ChecklistGroup>()
+        var legacyIndex = 0
+        // v1.14 gave each LF-delimited checklist line one ID, even when it had embedded items.
+        // Keep that ID for its first item and use the same child IDs as the database repair.
+        for ((lineIndex, legacyLine) in content.replace("\r\n", "\n").split('\n').withIndex()) {
+            val trimmed = legacyLine.trimStart()
+            val legacyPrefix = checklistPrefix(trimmed)
+            val groupId = if (legacyPrefix != null && trimmed.substring(legacyPrefix.length).isNotBlank()) {
+                stableId("item", "$taskKey#${legacyIndex++}")
+            } else {
+                stableId("inline", "$taskKey#$lineIndex")
             }
-            if (item != null) { if (item.text.isNotEmpty()) items.add(item) } else notes.add(line)
+            val items = buildList {
+                for (line in legacyLine.split(contentBreaks)) {
+                    val text = line.trimStart()
+                    val prefix = checklistPrefix(text)
+                    when {
+                        prefix != null -> addAll(splitChecklistMarkers(text.substring(prefix.length), prefix.done))
+                        checklistMarkers.containsMatchIn(text) -> addAll(splitChecklistMarkers(text, leadingDone = false))
+                        else -> notes.add(line)
+                    }
+                }
+            }
+            if (items.isNotEmpty()) groups.add(ChecklistGroup(groupId, items))
         }
-        return notes.joinToString("\n").trim('\n', ' ') to items
+        return notes.joinToString("\n").trim('\n', ' ') to groups
     }
 
     private fun stableId(kind: String, key: String) = UUID.nameUUIDFromBytes("ticktick:$kind:$key".toByteArray(Charsets.UTF_8)).toString()
@@ -142,7 +195,7 @@ object TickTickImporter {
         zone: ZoneId = ZoneId.systemDefault(),
         newId: () -> String = Ids::uuid,
     ): Result {
-        val rows = parseCsv(csv)
+        val rows = parseCsv(csv, keepQuotedCr = true)
         val headerIndex = rows.indexOfFirst { r -> r.any { it.trim() == "Title" } && r.any { it.trim() == "List Name" } }
         if (headerIndex < 0) throw ImportException("Not a TickTick backup: header row with Title / List Name not found")
         val header = rows[headerIndex].map { it.trim() }
@@ -184,7 +237,7 @@ object TickTickImporter {
             val r = row.r
             val key = keyOf[row.index]!!
             val id = stableId("task", key)
-            val (notes, checklist) = splitContent(r.at(cContent))
+            val (notes, checklist) = readContent(r.at(cContent), key)
             val tz = zoneOf(r.at(cTz), zone)
             val allDay = r.at(cAllDay).trim().let { it.isEmpty() || it.equals("true", true) }
             val due = parseDue(r.at(cDue), allDay, tz)
@@ -197,10 +250,14 @@ object TickTickImporter {
                 sortOrder = r.at(cOrder).trim().toLongOrNull() ?: row.index.toLong(), tagsCsv = Tags.join(r.at(cTags).split(',')),
                 createdAt = created, updatedAt = now,
             )
-            checklist.forEachIndexed { i, line ->
-                items += ChecklistItem(stableId("item", "$key#$i"), id, line.text, line.done, i.toLong(), now)
+            var order = 0
+            for (group in checklist) {
+                group.items.forEachIndexed { index, line ->
+                    val itemId = if (index == 0) group.id else Ids.checklistRepairChild(group.id, index)
+                    items += ChecklistItem(itemId, id, line.text, line.done, order++.toLong(), now)
+                }
             }
-            itemCount[id] = checklist.size
+            itemCount[id] = order
         }
         // Subtasks become checklist items of their parent, in TickTick's order.
         for (row in subRows.sortedBy { it.r.at(cOrder).trim().toLongOrNull() ?: it.index.toLong() }) {
