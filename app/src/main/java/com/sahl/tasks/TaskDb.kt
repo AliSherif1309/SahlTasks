@@ -8,6 +8,8 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -20,7 +22,12 @@ import java.util.concurrent.Executors
 class TaskDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
     companion object {
         const val NAME = "sahl_tasks.db"
-        const val VERSION = 1
+        const val VERSION = 2
+        private val PHASE_TWO_COLUMNS = listOf(
+            "reminder_offset_min INTEGER NOT NULL DEFAULT -1",
+            "recurrence_rule TEXT NOT NULL DEFAULT ''",
+            "prayer_anchor TEXT NOT NULL DEFAULT ''",
+        )
     }
 
     init { setWriteAheadLoggingEnabled(true) }
@@ -67,12 +74,17 @@ class TaskDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) 
                 updated_at INTEGER NOT NULL DEFAULT 0,
                 deleted_at INTEGER NOT NULL DEFAULT 0)"""
         )
+        addPhaseTwoColumns(db)
         db.execSQL("CREATE INDEX idx_tasks_list ON tasks(list_id, deleted_at)")
         db.execSQL("CREATE INDEX idx_items_task ON checklist_items(task_id, deleted_at)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Version 1 is the first schema; future migrations go here (never drop user data).
+        if (oldVersion < 2) addPhaseTwoColumns(db)
+    }
+
+    private fun addPhaseTwoColumns(db: SQLiteDatabase) {
+        PHASE_TWO_COLUMNS.forEach { db.execSQL("ALTER TABLE tasks ADD COLUMN $it") }
     }
 
     // ------------------------------------------------------------------ mapping
@@ -89,6 +101,8 @@ class TaskDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) 
         priority = long("priority").toInt(), isCompleted = long("is_completed") != 0L, completedAt = long("completed_at"),
         sortOrder = long("sort_order"), tagsCsv = str("tags_csv"), createdAt = long("created_at"),
         updatedAt = long("updated_at"), deletedAt = long("deleted_at"), trashedAt = long("trashed_at"),
+        reminderOffsetMin = long("reminder_offset_min").toInt(),
+        recurrenceRule = str("recurrence_rule"), prayerAnchor = str("prayer_anchor"),
     )
     private fun Cursor.toItem() = ChecklistItem(str("id"), str("task_id"), str("text"), long("is_done") != 0L,
         long("sort_order"), long("updated_at"), long("deleted_at"))
@@ -106,6 +120,8 @@ class TaskDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) 
         put("is_completed", if (t.isCompleted) 1 else 0); put("completed_at", t.completedAt); put("sort_order", t.sortOrder)
         put("tags_csv", t.tagsCsv); put("created_at", t.createdAt); put("updated_at", t.updatedAt)
         put("deleted_at", t.deletedAt); put("trashed_at", t.trashedAt)
+        put("reminder_offset_min", t.reminderOffsetMin)
+        put("recurrence_rule", t.recurrenceRule); put("prayer_anchor", t.prayerAnchor)
     }
     private fun values(i: ChecklistItem) = ContentValues().apply {
         put("id", i.id); put("task_id", i.taskId); put("text", i.text); put("is_done", if (i.isDone) 1 else 0)
@@ -120,7 +136,8 @@ class TaskDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) 
     fun tasks(includeDeleted: Boolean = false): List<Task> =
         query("SELECT * FROM tasks" + (if (includeDeleted) "" else " WHERE deleted_at = 0"), null) { toTask() }
 
-    fun task(id: String): Task? = query("SELECT * FROM tasks WHERE id = ? AND deleted_at = 0", arrayOf(id)) { toTask() }.firstOrNull()
+    fun task(id: String, includeDeleted: Boolean = false): Task? =
+        query("SELECT * FROM tasks WHERE id = ?" + (if (includeDeleted) "" else " AND deleted_at = 0"), arrayOf(id)) { toTask() }.firstOrNull()
 
     fun checklist(taskId: String): List<ChecklistItem> =
         query("SELECT * FROM checklist_items WHERE task_id = ? AND deleted_at = 0 ORDER BY sort_order, rowid", arrayOf(taskId)) { toItem() }
@@ -143,6 +160,21 @@ class TaskDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) 
     fun upsert(t: Task) { writableDatabase.insertWithOnConflict("tasks", null, values(t), SQLiteDatabase.CONFLICT_REPLACE) }
     fun upsert(i: ChecklistItem) { writableDatabase.insertWithOnConflict("checklist_items", null, values(i), SQLiteDatabase.CONFLICT_REPLACE) }
 
+    /** Completing and copying the successor is one transaction. Stable IDs converge across devices. */
+    fun setCompleted(id: String, completed: Boolean, completedAt: Long, stamp: Long) {
+        val current = task(id) ?: return
+        if (current.trashedAt != 0L || current.isCompleted == completed) return
+        val newState = current.copy(isCompleted = completed, completedAt = if (completed) completedAt else 0, updatedAt = stamp)
+        val existing = task(RecurrenceEngine.successorId(id), includeDeleted = true)
+        if (!completed || existing != null || current.recurrenceRule.isEmpty()) {
+            upsert(newState)
+            return
+        }
+        val date = Instant.ofEpochMilli(completedAt).atZone(ZoneId.systemDefault()).toLocalDate()
+        val successor = RecurrenceEngine.successor(current, checklist(id), date.toEpochDay(), stamp)
+        applyAll(emptyList(), listOfNotNull(newState, successor?.task), successor?.items.orEmpty())
+    }
+
     /** Writes many records atomically (sync merge, import, restore). */
     fun applyAll(lists: List<TaskList>, tasks: List<Task>, items: List<ChecklistItem>) {
         val db = writableDatabase
@@ -156,13 +188,12 @@ class TaskDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) 
 
 /**
  * Process-wide repository: one [TaskDb] plus ONE background thread for every read/write. Results are
- * delivered on the main thread. Local writes notify [localChangeListener] (folder sync debounce).
+ * delivered on the main thread. Local writes notify phase-two surfaces and the folder sync debounce.
  */
 class TaskRepo private constructor(val app: Context) {
     val db = TaskDb(app)
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "sahl-tasks-db").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
-    @Volatile var localChangeListener: (() -> Unit)? = null
     private var lastStamp = 0L
 
     companion object {
@@ -198,16 +229,33 @@ class TaskRepo private constructor(val app: Context) {
 
     /** Runs a local write, then notifies the sync debounce. */
     fun write(work: (TaskDb) -> Unit, done: () -> Unit = {}) =
-        io({ work(it) }, { done(); localChangeListener?.invoke() })
+        io({ db ->
+            work(db)
+            refreshSurfaces(db)
+        }, {
+            FolderSyncManager.get(app).scheduleExport()
+            done()
+        })
+
+    fun refreshSurfaces(db: TaskDb, alarmFired: Boolean = false, updateWidgets: Boolean = true) {
+        runCatching { TaskScheduler.refresh(app, db, alarmFired, updateWidgets) }.onFailure {
+            Log.w("SahlTasks", "Could not refresh reminders or widgets", it)
+        }
+    }
 
     // ------------------------------------------------------------------ task operations
 
-    fun saveTask(t: Task, done: () -> Unit = {}) { val s = stamp(); write({ it.upsert(t.copy(updatedAt = s)) }, done) }
+    fun saveTask(t: Task, done: () -> Unit = {}) = write({ db ->
+        val stored = db.task(t.id, includeDeleted = true)
+        if (stored == null) db.upsert(t.copy(updatedAt = stamp()))
+        else if (stored.deletedAt == 0L) db.upsert(t.copy(
+            isCompleted = stored.isCompleted, completedAt = stored.completedAt,
+            trashedAt = stored.trashedAt, updatedAt = stamp(),
+        ))
+    }, done)
 
-    fun setCompleted(t: Task, completed: Boolean, done: () -> Unit = {}) {
-        val s = stamp()
-        write({ db -> db.task(t.id)?.let { db.upsert(it.copy(isCompleted = completed, completedAt = if (completed) s else 0, updatedAt = s)) } }, done)
-    }
+    fun setCompleted(t: Task, completed: Boolean, done: () -> Unit = {}) =
+        write({ db -> db.setCompleted(t.id, completed, System.currentTimeMillis(), stamp()) }, done)
 
     fun trashTask(id: String, done: () -> Unit = {}) {
         val s = stamp(); write({ db -> db.task(id)?.let { db.upsert(it.copy(trashedAt = s, updatedAt = s)) } }, done)

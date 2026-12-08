@@ -127,6 +127,9 @@ abstract class SahlActivity : Activity() {
 object Fmt {
     fun today(): Long = LocalDate.now().toEpochDay()
 
+    fun number(c: Context, count: Int): String =
+        java.text.NumberFormat.getIntegerInstance(c.resources.configuration.locales[0]).format(count)
+
     fun date(c: Context, epochDay: Long, today: Long = today()): String = when (epochDay - today) {
         0L -> c.getString(R.string.today)
         1L -> c.getString(R.string.tomorrow)

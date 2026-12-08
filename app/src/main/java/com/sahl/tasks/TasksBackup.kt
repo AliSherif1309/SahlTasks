@@ -2,7 +2,7 @@ package com.sahl.tasks
 
 /**
  * Full JSON backup / restore format (`sahl-tasks-backup.json`). It is the same document as a sync
- * snapshot, validated strictly on import: `appId == "com.sahl.tasks"`, `schemaVersion == 1`, all
+ * snapshot, validated strictly on import: `appId == "com.sahl.tasks"`, `schemaVersion in 1..2`, all
  * required fields present, and checklist items / tasks referencing known parents.
  */
 object TasksBackup {

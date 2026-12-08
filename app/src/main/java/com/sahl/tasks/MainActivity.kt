@@ -1,6 +1,8 @@
 package com.sahl.tasks
 
 import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.view.inputmethod.InputMethodManager
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -34,6 +36,11 @@ import java.time.LocalDate
  */
 class MainActivity : SahlActivity() {
     companion object {
+        const val EXTRA_QUICK_ADD = "com.sahl.tasks.extra.QUICK_ADD"
+        private const val K_QUICK_TIME = "quick_time"
+        private const val K_QUICK_REMINDER = "quick_reminder"
+        private const val K_QUICK_REPEAT = "quick_repeat"
+        private const val K_QUICK_PRAYER = "quick_prayer"
         private const val K_VIEW = "view"
         private const val K_LIST = "list_id"
         private const val K_SORT = "sort"
@@ -59,6 +66,10 @@ class MainActivity : SahlActivity() {
     private var drawerOpen = false
     private var quickDueDay: Long? = null
     private var quickPriority = 0
+    private var quickTime: Int? = null
+    private var quickReminder = -1
+    private var quickRepeat = ""
+    private var quickPrayer = ""
     private var quickListId: String? = null
 
     // Loaded data
@@ -105,6 +116,10 @@ class MainActivity : SahlActivity() {
             quickDueDay = if (savedInstanceState.containsKey(K_QUICK_DUE)) savedInstanceState.getLong(K_QUICK_DUE) else null
             quickPriority = savedInstanceState.getInt(K_QUICK_PRIO, 0)
             quickListId = savedInstanceState.getString(K_QUICK_LIST)
+            quickTime = savedInstanceState.getInt(K_QUICK_TIME, -1).takeIf { it >= 0 }
+            quickReminder = savedInstanceState.getInt(K_QUICK_REMINDER, -1)
+            quickRepeat = savedInstanceState.getString(K_QUICK_REPEAT, "")
+            quickPrayer = savedInstanceState.getString(K_QUICK_PRAYER, "")
         }
 
         val root = FrameLayout(this).apply { setBackgroundColor(p.bg) }
@@ -284,12 +299,30 @@ class MainActivity : SahlActivity() {
         if (drawerOpen) setDrawer(true)
         renderQuickChips()
         updateBackState()
+        focusQuickAdd(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        focusQuickAdd(intent)
+    }
+
+    private fun focusQuickAdd(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_QUICK_ADD, false) != true) return
+        intent.removeExtra(EXTRA_QUICK_ADD)
+        setDrawer(false)
+        toggleSearch(false)
+        selectView(SmartView.TODAY, null)
+        quickInput.requestFocus()
+        quickInput.post { getSystemService(InputMethodManager::class.java).showSoftInput(quickInput, InputMethodManager.SHOW_IMPLICIT) }
     }
 
     override fun onResume() {
         super.onResume()
         syncBtn.visibility = if (sync.isConnected) View.VISIBLE else View.GONE
         reload()
+        TaskScheduler.requestRefresh(this)
         if (sync.isConnected) triggerSync(manual = false)
     }
 
@@ -304,6 +337,10 @@ class MainActivity : SahlActivity() {
         out.putString(K_QUICK_TEXT, quickInput.text?.toString() ?: "")
         quickDueDay?.let { out.putLong(K_QUICK_DUE, it) }
         out.putInt(K_QUICK_PRIO, quickPriority)
+        quickTime?.let { out.putInt(K_QUICK_TIME, it) }
+        out.putInt(K_QUICK_REMINDER, quickReminder)
+        out.putString(K_QUICK_REPEAT, quickRepeat)
+        out.putString(K_QUICK_PRAYER, quickPrayer)
         quickListId?.let { out.putString(K_QUICK_LIST, it) }
     }
 
@@ -484,6 +521,26 @@ class MainActivity : SahlActivity() {
         val prioTint = if (quickPriority > 0) p.priorityColor(quickPriority) else null
         quickChipsRow.addView(SahlUi.chip(this, if (quickPriority > 0) prioLabel else getString(R.string.choose_priority),
             R.drawable.ic_flag, p, quickPriority > 0, prioTint) { pickQuickPriority() })
+        val timeLabel = quickTime?.let { Fmt.time(this, it) } ?: getString(R.string.no_time)
+        quickChipsRow.addView(SahlUi.chip(this, timeLabel, R.drawable.ic_time, p, quickTime != null) {
+            val time = quickTime ?: 9 * 60
+            TimePickerDialog(this, { _, hour, minute ->
+                quickTime = hour * 60 + minute
+                quickDueDay = quickDueDay ?: Fmt.today()
+                renderQuickChips()
+            }, time / 60, time % 60, android.text.format.DateFormat.is24HourFormat(this)).show()
+        }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(8)))
+        TaskSchedulePicker.addChips(this, quickChipsRow,
+            Task("", title = "", dueDateEpochDay = quickDueDay, dueTimeMin = quickTime,
+                reminderOffsetMin = quickReminder, recurrenceRule = quickRepeat, prayerAnchor = quickPrayer)
+        ) {
+            quickDueDay = it.dueDateEpochDay
+            quickTime = it.dueTimeMin
+            quickReminder = it.reminderOffsetMin
+            quickRepeat = it.recurrenceRule
+            quickPrayer = it.prayerAnchor
+            renderQuickChips()
+        }
         SahlUi.applyFont(quickChipsRow)
     }
 
@@ -497,8 +554,15 @@ class MainActivity : SahlActivity() {
         val task = Task(
             id = Ids.uuid(), listId = listId, title = text, dueDateEpochDay = due,
             priority = quickPriority, sortOrder = order, createdAt = now, updatedAt = now,
+            dueTimeMin = quickTime.takeIf { due != null }, reminderOffsetMin = quickReminder,
+            recurrenceRule = quickRepeat, prayerAnchor = quickPrayer,
         )
         quickInput.setText("")
+        quickTime = null
+        quickReminder = -1
+        quickRepeat = ""
+        quickPrayer = ""
+        renderQuickChips()
         repo.saveTask(task) { reload() }
     }
 
@@ -619,9 +683,9 @@ class MainActivity : SahlActivity() {
         val next = !t.isCompleted
         repo.setCompleted(t, next) {
             reload()
-            showBanner(getString(if (next) R.string.task_completed_msg else R.string.task_reopened_msg), getString(R.string.undo)) {
-                repo.setCompleted(t, !next) { reload() }
-            }
+            val message = getString(if (next) R.string.task_completed_msg else R.string.task_reopened_msg)
+            if (t.recurrenceRule.isNotEmpty()) showBanner(message)
+            else showBanner(message, getString(R.string.undo)) { repo.setCompleted(t, !next) { reload() } }
         }
     }
 

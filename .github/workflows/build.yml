@@ -1,12 +1,11 @@
-name: Build & Test
+name: Build and release Sahl Tasks
 on:
   pull_request:
   push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -30,7 +29,7 @@ jobs:
       - name: Run unit tests, Robolectric smoke tests, lint & debug APK
         run: |
           set -o pipefail
-          bash gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon 2>&1 | tee gradle.log || {
+          bash gradlew testDebugUnitTest lintDebug assembleDebug --continue --no-daemon 2>&1 | tee gradle.log || {
             echo "=== FAILURE SUMMARY ==="
             grep -E "^e: " gradle.log | head -n 6 | while IFS= read -r line; do
               echo "::error::${line}"
@@ -46,8 +45,67 @@ jobs:
             exit 1
           }
       - name: Verify offline Thmanyah font assets in APK
+        if: ${{ !cancelled() && hashFiles('app/build/outputs/apk/debug/app-debug.apk') != '' }}
         run: python3 tools/prepare_thmanyah.py --check-apk app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: SahlTasks-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+          if-no-files-found: error
+      - name: Prepare Sahl release signing
+        id: signing
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          missing=()
+          if [ -z "$KEYSTORE_B64" ]; then missing+=(KEYSTORE_B64); fi
+          if [ -z "$KEYSTORE_PASS" ]; then missing+=(KEYSTORE_PASS); fi
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::notice title=Sahl Tasks release signing::Missing repository secrets: ${missing[*]}. Signed APK publication skipped."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          else
+            umask 077
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build and verify release APK
+        if: steps.signing.outcome == 'success'
+        env:
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          SIGNED: ${{ steps.signing.outputs.available }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          bash gradlew assembleRelease --no-daemon
+          if [ "$SIGNED" = true ]; then
+            apk=app/build/outputs/apk/release/app-release.apk
+          else
+            apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          fi
+          python3 tools/prepare_thmanyah.py --check-apk "$apk"
+          if [ "$SIGNED" = true ]; then
+            "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+            cp "$apk" "SahlTasks-v1.$BUILD_NUMBER.apk"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.available == 'true'
+        with:
+          name: SahlTasks-v1.${{ github.run_number }}
+          path: SahlTasks-v1.${{ github.run_number }}.apk
+          retention-days: 14
+          if-no-files-found: error
+      - uses: softprops/action-gh-release@v2
+        if: steps.signing.outputs.available == 'true'
+        with:
+          tag_name: v1.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Sahl Tasks v1.${{ github.run_number }}
+          files: SahlTasks-v1.${{ github.run_number }}.apk
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          make_latest: true

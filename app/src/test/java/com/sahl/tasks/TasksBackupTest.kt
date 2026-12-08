@@ -65,7 +65,7 @@ class TasksBackupTest {
             "",
             "not json",
             """{"schemaVersion":1,"appId":"com.wrong.app","lists":[],"tasks":[],"checklistItems":[]}""",
-            """{"schemaVersion":2,"appId":"com.sahl.tasks","lists":[],"tasks":[],"checklistItems":[]}""",
+            """{"schemaVersion":99,"appId":"com.sahl.tasks","lists":[],"tasks":[],"checklistItems":[]}""",
             """{"schemaVersion":1,"appId":"com.sahl.tasks","lists":[{"id":"dup","name":"A","updatedAt":1},{"id":"dup","name":"B","updatedAt":1}],"tasks":[],"checklistItems":[]}""",
             """{"schemaVersion":1,"appId":"com.sahl.tasks","lists":[],"tasks":[],"checklistItems":[{"id":"c1","taskId":"missing","text":"Orphan","updatedAt":1}]}""",
         )

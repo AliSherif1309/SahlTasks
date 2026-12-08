@@ -20,8 +20,8 @@
     <string name="tomorrow">Tomorrow</string>
     <string name="yesterday">Yesterday</string>
     <string name="next_week">Next week</string>
-    <string name="pick_date">Pick date…</string>
-    <string name="pick_time">Set time…</string>
+    <string name="pick_date">Pick date...</string>
+    <string name="pick_time">Set time...</string>
     <string name="no_date">No date</string>
     <string name="no_time">No time</string>
     <string name="overdue">Overdue</string>
@@ -48,14 +48,14 @@
 
     <!-- Search & sort -->
     <string name="search">Search</string>
-    <string name="search_hint">Search tasks, notes, tags…</string>
+    <string name="search_hint">Search tasks, notes, tags...</string>
     <string name="sort">Sort</string>
     <string name="sort_due">Due date</string>
     <string name="sort_priority">Priority</string>
     <string name="sort_manual">Manual order</string>
 
     <!-- Quick add & task list -->
-    <string name="quick_add_hint">Add a task…</string>
+    <string name="quick_add_hint">Add a task...</string>
     <string name="add_task">Add task</string>
     <string name="choose_list">Choose list</string>
     <string name="choose_date">Due date</string>
@@ -78,11 +78,11 @@
     <!-- Task detail -->
     <string name="task_detail_title">Task</string>
     <string name="task_title_hint">Task title</string>
-    <string name="task_notes_hint">Notes…</string>
+    <string name="task_notes_hint">Notes...</string>
     <string name="tags_label">Tags</string>
     <string name="tags_hint">work, errands, home</string>
     <string name="checklist_section">Checklist</string>
-    <string name="checklist_add_hint">Add checklist item…</string>
+    <string name="checklist_add_hint">Add checklist item...</string>
     <string name="checklist_add">Add item</string>
     <string name="move_up">Move up</string>
     <string name="move_down">Move down</string>
@@ -116,9 +116,9 @@
     <string name="sync_status_disconnected">Not connected</string>
     <string name="sync_last_fmt">Last sync: %1$s (%2$d files)</string>
     <string name="sync_status_error">Last sync had an error</string>
-    <string name="sync_status_no_access">Folder access lost — please pick it again</string>
-    <string name="sync_done_updated">Synced — updates merged</string>
-    <string name="sync_done_ok">Synced — already up to date</string>
+    <string name="sync_status_no_access">Folder access lost. Please pick it again</string>
+    <string name="sync_done_updated">Synced. Updates merged</string>
+    <string name="sync_done_ok">Synced. Already up to date</string>
     <string name="sync_failed">Sync failed</string>
 
     <!-- Import & Backup -->
@@ -137,4 +137,54 @@
     <string name="import_backup_confirm_msg">This will replace your current data with %1$d lists, %2$d tasks, and %3$d checklist items from this backup.</string>
     <string name="import_backup_done">Backup restored</string>
     <string name="import_backup_failed">Invalid backup file: %1$s</string>
+
+    <string name="reminder">Reminder</string>
+    <string name="reminder_channel">Task reminders</string>
+    <string name="reminder_at_due">At due time</string>
+    <string name="reminder_minutes">%1$s min before</string>
+    <string name="snooze_15">Snooze 15m</string>
+    <string name="snooze_60">Snooze 1h</string>
+    <string name="recurrence">Repeat</string>
+    <string name="repeat_daily">Daily</string>
+    <string name="repeat_weekly">Weekly</string>
+    <string name="repeat_monthly">Monthly</string>
+    <string name="repeat_yearly">Yearly</string>
+    <string name="repeat_hijri_monthly">Hijri monthly</string>
+    <string name="repeat_hijri_yearly">Hijri yearly</string>
+    <string name="repeat_after_complete">After completion</string>
+    <string name="repeat_interval">Repeat every</string>
+    <string name="repeat_invalid_interval">Enter an interval from 1 to 9999.</string>
+    <string name="repeat_days">Days</string>
+    <string name="repeat_weeks">Weeks</string>
+    <string name="repeat_months">Months</string>
+    <string name="repeat_white_days">White days (13th, 14th and 15th)</string>
+    <string name="prayer_anchor">Prayer time</string>
+    <string name="prayer_offset">Prayer time offset</string>
+    <string name="prayer_at_time">At prayer time</string>
+    <string name="prayer_minutes_after">%1$s min after prayer</string>
+    <string name="prayer_unavailable">The prayer link is optional. Install a compatible Sahl Adhan release to use it.</string>
+    <string name="prayer_fajr">Fajr</string>
+    <string name="prayer_dhuhr">Dhuhr</string>
+    <string name="prayer_asr">Asr</string>
+    <string name="prayer_maghrib">Maghrib</string>
+    <string name="prayer_isha">Isha</string>
+    <string name="widget_pending">%1$s pending</string>
+    <string name="widget_empty">No tasks due</string>
+    <string name="widget_quick_add">Quick add</string>
+    <string name="widget_refresh">Refresh</string>
+    <string name="widget_checklist">%1$s / %2$s</string>
+    <string name="widget_complete_task">Complete %1$s</string>
+    <string name="health_title">Setup &amp; Permissions</string>
+    <string name="health_desc">Check reminders, background access and connected apps.</string>
+    <string name="health_ready">Ready</string>
+    <string name="health_setup">Setup</string>
+    <string name="health_unrestricted">Unrestricted</string>
+    <string name="health_optional">Optional</string>
+    <string name="health_fix">Fix</string>
+    <string name="health_notifications">Notifications</string>
+    <string name="health_exact_alarms">Exact alarms</string>
+    <string name="health_background">Battery &amp; background</string>
+    <string name="health_background_hint">On Honor or similar devices, allow auto-launch and background activity for Sahl Tasks in battery settings.</string>
+    <string name="health_adhan">Sahl Adhan link</string>
+    <string name="repeat_invalid_date">Choose a date within the supported Hijri calendar.</string>
 </resources>

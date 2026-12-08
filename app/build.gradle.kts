@@ -4,7 +4,7 @@ plugins {
 }
 
 // Release signing comes from GitHub Actions secrets (never stored in this repository).
-val keystorePath: String? = System.getenv("SIGNING_KEYSTORE_PATH")
+val keystorePath: String? = System.getenv("KEYSTORE_FILE")
 
 android {
     namespace = "com.sahl.tasks"
@@ -22,11 +22,11 @@ android {
 
     signingConfigs {
         if (keystorePath != null) {
-            create("release") {
+            create("sahl") {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("SIGNING_STORE_PASSWORD")
-                keyAlias = System.getenv("SIGNING_KEY_ALIAS")
-                keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+                storePassword = System.getenv("KEYSTORE_PASS")
+                keyAlias = "sahl"
+                keyPassword = System.getenv("KEYSTORE_PASS")
             }
         }
     }
@@ -35,7 +35,7 @@ android {
         release {
             isMinifyEnabled = false
             if (keystorePath != null) {
-                signingConfig = signingConfigs.getByName("release")
+                signingConfig = signingConfigs.getByName("sahl")
             }
         }
     }

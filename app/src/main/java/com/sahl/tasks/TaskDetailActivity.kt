@@ -243,11 +243,15 @@ class TaskDetailActivity : SahlActivity() {
     private fun toggleComplete() {
         val t = task ?: return
         val next = !t.isCompleted
-        val s = repo.stamp()
-        val updated = t.copy(isCompleted = next, completedAt = if (next) s else 0, updatedAt = s)
-        task = updated
-        dirty = true
-        flushTask { renderHeader() }
+        completeBtn.isEnabled = false
+        flushTask {
+            repo.setCompleted(t, next) {
+                if (isDestroyed) return@setCompleted
+                completeBtn.isEnabled = true
+                task = task?.copy(isCompleted = next)
+                renderHeader()
+            }
+        }
     }
 
     private fun trashAndFinish() {
@@ -280,6 +284,12 @@ class TaskDetailActivity : SahlActivity() {
 
         val timeLabel = t.dueTimeMin?.let { Fmt.time(this, it) } ?: getString(R.string.no_time)
         metaChipsRow.addView(SahlUi.chip(this, timeLabel, R.drawable.ic_time, p, t.dueTimeMin != null) { pickTime() })
+        TaskSchedulePicker.addChips(this, metaChipsRow, t) { updated ->
+            task = updated
+            dirty = true
+            flushTask()
+            renderMetaChips()
+        }
         SahlUi.applyFont(metaChipsRow)
     }
 
@@ -338,7 +348,11 @@ class TaskDetailActivity : SahlActivity() {
         val t = task ?: return
         val today = Fmt.today()
         fun setDue(day: Long?) {
-            task = t.copy(dueDateEpochDay = day, dueTimeMin = if (day == null) null else t.dueTimeMin)
+            val kind = t.recurrenceRule.substringBefore(':')
+            val rec = if (kind in setOf("MONTHLY", "YEARLY", "HIJRI_MONTHLY", "HIJRI_YEARLY") &&
+                ',' !in t.recurrenceRule.substringAfterLast(':'))
+                t.recurrenceRule.split(':').take(2).joinToString(":") else t.recurrenceRule
+            task = t.copy(dueDateEpochDay = day, dueTimeMin = if (day == null) null else t.dueTimeMin, recurrenceRule = rec)
             dirty = true; flushTask(); renderMetaChips()
         }
         SahlUi.optionsSheet(this, getString(R.string.choose_date), listOf(
