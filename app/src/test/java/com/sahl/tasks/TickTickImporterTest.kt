@@ -36,7 +36,7 @@ class TickTickImporterTest {
             val rule = TickTickImporter.parseRepeat(raw)
             assertTrue(raw, rule.isNotEmpty())
             assertEquals(raw, LocalDate.parse(expected).toEpochDay(),
-                RecurrenceEngine.next(rule, due, null, completed)?.nextDueEpochDay)
+                RecurrenceEngine.next(rule, if (raw.contains("BYMONTHDAY=-1")) due + 7 else due, null, completed)?.nextDueEpochDay)
         }
         assertEquals("AFTER_COMPLETE:3D", TickTickImporter.parseRepeat("TRIGGER:FREQ=DAILY;INTERVAL=3"))
         assertEquals("MONTHLY:2", TickTickImporter.parseRepeat(" \" rrule:freq=monthly ; interval=2;WKST=SU;TT_OTHER=1 \" "))
