@@ -51,7 +51,8 @@ class ProNotificationsTest {
         val at = now + 60_000
         TaskDb(app).use { db ->
             val completed = Task("complete", title = "Complete", isPinnedNotification = true,
-                constantAlertIntervalMin = 5, extraReminders = listOf(TaskReminder.Exact(at)))
+                constantAlertIntervalMin = 5, extraReminders = listOf(TaskReminder.Exact(at)),
+                dueDateEpochDay = LocalDate.now().toEpochDay(), recurrenceRule = "DAILY:1")
             val snoozed = completed.copy(id = "snooze", isPinnedNotification = false)
             db.upsert(completed)
             db.upsert(snoozed)
@@ -75,6 +76,9 @@ class ProNotificationsTest {
             assertNull(pending(completed, MAX_TASK_REMINDERS))
             assertNotNull(pending(snoozed, MAX_TASK_REMINDERS + 1))
             assertFalse(manager.activeNotifications.any { it.tag == "pinned:" + completed.id })
+            val successor = requireNotNull(db.task(RecurrenceEngine.successorId(completed.id)))
+            assertFalse(successor.isPinnedNotification)
+            assertTrue(successor.reminderChoices().isEmpty())
         }
     }
 

@@ -64,16 +64,18 @@ object TaskScheduler {
         // Cancel the single global alarm left by earlier versions. Its stored timestamps remain readable.
         manager.cancel(broadcast(context, TaskReminderReceiver.REMINDER))
         val prefixes = listOf(ARMED, SHOWN, SNOOZE, FOLLOW_UP, POSTED)
-        val endedIds = previous.keys.mapNotNull { key ->
+        val trackedIds = previous.keys.mapNotNull { key ->
             prefixes.firstOrNull { key.startsWith(it) }?.let { key.removePrefix(it) }
-        }.toSet() - tasks.map { it.id }.toSet()
-        for (id in endedIds) {
+        }.toSet()
+        val openIds = tasks.map { it.id }.toSet()
+        for (id in trackedIds - openIds) {
             prefixes.forEach { update.remove(it + id) }
             for (slot in 0..SNOOZE_SLOT) cancelTaskAlarm(context, manager, id, slot)
             dismiss(context, id)
         }
         for (task in tasks) {
             val id = task.id
+            if (id !in trackedIds && task.reminderOffsetMin < 0 && task.extraReminders.isEmpty()) continue
             val times = reminderTimes(task, dueAt(task, zone, prayers))
             val armed = timesIn(previous[ARMED + id])
             val shown = timesIn(previous[SHOWN + id]).intersect(times.toSet()).toMutableSet()
