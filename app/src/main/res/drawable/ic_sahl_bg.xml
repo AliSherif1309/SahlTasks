@@ -13,8 +13,8 @@
                 android:centerX="54"
                 android:centerY="38"
                 android:gradientRadius="76"
-                android:startColor="#0E4D3B"
-                android:endColor="#092A21" />
+                android:startColor="#116B54"
+                android:endColor="#07382C" />
         </aapt:attr>
     </path>
     <!-- Subtle 8-point Islamic geometric star watermark -->
