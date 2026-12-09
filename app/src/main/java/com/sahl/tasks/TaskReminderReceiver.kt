@@ -38,7 +38,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
                 HABIT_REMINDER -> TaskScheduler.postHabit(repo.app, db, requireNotNull(id))
                 HABIT_DONE -> {
                     val habitId = requireNotNull(id)
-                    val habit = db.habits().firstOrNull { it.id == habitId && !it.isArchived }
+                    val habit = db.habits().firstOrNull { it.id == habitId && !it.isArchived && it.deletedAt == 0L }
                     if (habit != null) {
                         val day = java.time.LocalDate.now().toEpochDay()
                         val old = db.habitLogs(habitId, day, day).firstOrNull()

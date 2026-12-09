@@ -137,7 +137,8 @@ object TaskScheduler {
 
         val boundary = broadcast(context, TaskReminderReceiver.BOUNDARY)
         val hasWidgets = if (updateWidgets) TasksWidgetProvider.refresh(context, db) else TasksWidgetProvider.hasWidgets(context)
-        val boundaryDay = if (hasWidgets || queryPrayers || db.habits().any { !it.isArchived && it.prayerAnchor.isNotEmpty() }) day + 1 else anchorDay?.minus(1)
+        val hasHabitWidgets = if (updateWidgets) HabitsWidgetProvider.refresh(context, db) else HabitsWidgetProvider.hasWidgets(context)
+        val boundaryDay = if (hasWidgets || hasHabitWidgets || queryPrayers || db.habits().any { !it.isArchived && it.prayerAnchor.isNotEmpty() }) day + 1 else anchorDay?.minus(1)
         val midnight = boundaryDay?.let { runCatching { LocalDate.ofEpochDay(it).atStartOfDay(zone).toInstant().toEpochMilli() }.getOrNull() }
         if (midnight != null) manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, midnight, boundary)
         else manager.cancel(boundary)
@@ -275,7 +276,8 @@ object TaskScheduler {
     private fun refreshHabits(context: Context, db: TaskDb, now: Long, zone: ZoneId) {
         val manager = context.getSystemService(AlarmManager::class.java)
         val prefs = context.getSharedPreferences(HABIT_PREFS, Context.MODE_PRIVATE)
-        val habits = db.habits().filter { !it.isArchived && it.deletedAt == 0L }
+        val allHabits = db.habits()
+        val habits = allHabits.filter { !it.isArchived && it.deletedAt == 0L }
         val prayers = if (habits.any { it.prayerAnchor.isNotEmpty() }) AdhanUnionBridge.query(context) else emptyList()
         val day = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toEpochDay()
         val logs = db.habitLogs(from = day, to = day).associateBy { it.habitId }
@@ -286,7 +288,7 @@ object TaskScheduler {
             manager.cancel(alarm)
             alarm.cancel()
         }
-        for (id in previous) {
+        for (id in previous + allHabits.map { it.id }) {
             val legacy = Intent(context, TaskReminderReceiver::class.java)
                 .setAction(TaskReminderReceiver.HABIT_REMINDER).setData(habitUri(id))
             cancel(PendingIntent.getBroadcast(context, HABIT_REQUEST_CODE, legacy,
@@ -302,22 +304,21 @@ object TaskScheduler {
                     catch (_: SecurityException) { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm) }
                 } else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm)
             }
-            if (habit.id in previous) {
-                for (slot in 0..HABIT_PRAYER_SLOT) {
-                    if (slot !in alarms) cancel(habitAlarm(context, habit.id, slot, PendingIntent.FLAG_NO_CREATE))
-                }
+            // Reconcile every slot even if the persisted alarm index was lost.
+            for (slot in 0..HABIT_PRAYER_SLOT) {
+                if (slot !in alarms) cancel(habitAlarm(context, habit.id, slot, PendingIntent.FLAG_NO_CREATE))
             }
             if (alarms.isNotEmpty()) armed.add(habit.id)
         }
         val activeIds = habits.mapTo(mutableSetOf()) { it.id }
-        for (id in previous - activeIds) {
+        for (id in (previous + allHabits.map { it.id }) - activeIds) {
             for (slot in 0..HABIT_PRAYER_SLOT) cancel(habitAlarm(context, id, slot, PendingIntent.FLAG_NO_CREATE))
         }
         prefs.edit().putStringSet("ids", armed).apply()
     }
 
     internal fun postHabit(context: Context, db: TaskDb, id: String) {
-        val habit = db.habits().firstOrNull { it.id == id && !it.isArchived } ?: return
+        val habit = db.habits().firstOrNull { it.id == id && !it.isArchived && it.deletedAt == 0L } ?: return
         val day = LocalDate.now().toEpochDay()
         val value = db.habitLogs(id, day, day).firstOrNull()?.value ?: 0
         val target = if (habit.goalType == HabitGoal.CHECK) 1 else habit.targetCount.coerceAtLeast(1)
@@ -326,10 +327,11 @@ object TaskScheduler {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(HABIT_CHANNEL, localized.getString(R.string.habit_reminder_channel), NotificationManager.IMPORTANCE_HIGH))
         val body = if (habit.goalType == HabitGoal.COUNT) localized.getString(R.string.habit_reminder_count, target) else localized.getString(R.string.habit_reminder_body)
-        val notification = Notification.Builder(localized, HABIT_CHANNEL).setSmallIcon(R.drawable.ic_sahl_mono)
-            .setContentTitle(habit.name).setContentText(body).setContentIntent(habitDetail(context, id))
+        val notification = NotificationHelper.alert(localized, Notification.Builder(localized, HABIT_CHANNEL), habit.name, body,
+            Notification.Action.Builder(null, localized.getString(R.string.habit_log_done), habitBroadcast(context, TaskReminderReceiver.HABIT_DONE, id)).build())
+            .setContentIntent(habitDetail(context, id))
             .setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE)
-            .addAction(Notification.Action.Builder(null, localized.getString(R.string.habit_log_done), habitBroadcast(context, TaskReminderReceiver.HABIT_DONE, id)).build()).build()
+            .build()
         try { manager.notify("habit:" + id, 1, notification) } catch (_: SecurityException) { }
     }
 
@@ -355,16 +357,13 @@ object TaskScheduler {
         manager.createNotificationChannel(NotificationChannel(
             CHANNEL, localized.getString(R.string.reminder_channel), NotificationManager.IMPORTANCE_HIGH,
         ).apply { enableVibration(true) })
-        val notification = Notification.Builder(localized, CHANNEL)
-            .setSmallIcon(R.drawable.ic_sahl_mono)
-            .setContentTitle(task.title)
-            .setContentText(localized.getString(R.string.reminder_channel))
+        val notification = NotificationHelper.alert(localized, Notification.Builder(localized, CHANNEL), task.title, localized.getString(R.string.reminder_channel),
+            action(localized, task.id, TaskReminderReceiver.COMPLETE, R.string.notification_done),
+            action(localized, task.id, TaskReminderReceiver.SNOOZE_15, R.string.snooze_15),
+            action(localized, task.id, TaskReminderReceiver.SNOOZE_60, R.string.snooze_60))
             .setContentIntent(detail(context, task.id))
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .addAction(action(localized, task.id, TaskReminderReceiver.COMPLETE, R.string.mark_complete))
-            .addAction(action(localized, task.id, TaskReminderReceiver.SNOOZE_15, R.string.snooze_15))
-            .addAction(action(localized, task.id, TaskReminderReceiver.SNOOZE_60, R.string.snooze_60))
             .build()
         manager.notify(task.id, 0, notification)
         true

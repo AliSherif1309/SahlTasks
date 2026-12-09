@@ -18,6 +18,20 @@ class HabitSyncTest {
         assertEquals(habit.copy(extraReminderTimes = emptyList()), TasksBackup.parse(legacy.toString()).habits.single())
     }
 
+    @Test fun backupNormalizesUnsortedDuplicateAndExcessReminderTimes() {
+        val raw = Habit("h", "Read", reminderTimeMin = 1200,
+            extraReminderTimes = listOf(900, 480, 480, 600, 720, 0, -1, 1440), prayerAnchor = "fajr")
+        val snapshot = Snapshot("local", 1, emptyList(), emptyList(), emptyList(), habits = listOf(raw))
+        val restored = TasksBackup.parse(TasksBackup.export(snapshot)).habits.single()
+        assertEquals(listOf(0, 480, 600, 720, 900), restored.reminderTimes())
+        assertEquals(0, restored.reminderTimeMin)
+        assertEquals(listOf(480, 600, 720, 900), restored.extraReminderTimes)
+        assertEquals("fajr", restored.prayerAnchor)
+        val legacy = JSONObject(TasksBackup.export(snapshot))
+        legacy.getJSONArray("habits").getJSONObject(0).remove("extraReminderTimes")
+        assertEquals(listOf(0), TasksBackup.parse(legacy.toString()).habits.single().reminderTimes())
+    }
+
     @Test fun mergeTombstonesAndBackups() {
         val h = Habit("h", "Read", updatedAt = 1)
         val log = HabitLog("h", 10, 1, updatedAt = 1)

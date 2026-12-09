@@ -87,6 +87,7 @@ class ProNotificationsTest {
         val today = day.toEpochDay()
         val tasks = (1..4).map { Task("task$it", title = "Task $it", dueDateEpochDay = today, sortOrder = it.toLong()) }
         val overdue = Task("overdue", title = "Past due", dueDateEpochDay = today - 1)
+        val older = Task("older", title = "Older task", dueDateEpochDay = today - 3)
         val habits = listOf(
             Habit("remaining", "Remaining", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "3"),
             Habit("finished", "Finished"),
@@ -95,18 +96,42 @@ class ProNotificationsTest {
             Habit("archived", "Archived", isArchived = true),
         )
         val logs = listOf(HabitLog("finished", today, 1), HabitLog("weekly", today - 1, 1))
-        val summary = MorningBriefingScheduler.summarize(day, tasks + overdue + overdue.copy(isCompleted = true), habits, logs)
-        assertEquals(MorningBriefingScheduler.Summary(4, 1, 1, listOf("Task 1", "Task 2", "Task 3")), summary)
+        val summary = MorningBriefingScheduler.summarize(day, tasks + overdue + older + overdue.copy(isCompleted = true), habits, logs)
+        assertEquals(MorningBriefingScheduler.Summary(4, 2, 1, tasks.map { it.title },
+            listOf(older.title, overdue.title)), summary)
         assertFalse(summary.empty)
         assertTrue(MorningBriefingScheduler.summarize(day, emptyList(), emptyList(), emptyList()).empty)
 
         val app = RuntimeEnvironment.getApplication()
         fun localized(lang: String) = app.createConfigurationContext(
             Configuration(app.resources.configuration).apply { setLocale(Locale.forLanguageTag(lang)) })
-        assertEquals(listOf("Tasks due today: 4", "Overdue: 1", "Habits remaining today: 1"), summary.lines(localized("en")))
+        val en = localized("en")
+        val enTail = listOf("Tasks due today: 4") + tasks.map { it.title } + "Habits remaining today: 1"
+        assertEquals(listOf("Overdue: Older task", "Overdue: Past due") + enTail,
+            NotificationHelper.briefingLines(en, summary, true))
+        assertEquals(listOf("Overdue: 2") + enTail, NotificationHelper.briefingLines(en, summary, false))
         val ar = localized("ar")
-        assertEquals(listOf("مهام اليوم: ${Fmt.number(ar, 4)}", "المهام المتأخرة: ${Fmt.number(ar, 1)}",
-            "العادات المتبقية اليوم: ${Fmt.number(ar, 1)}"), summary.lines(ar))
+        val arTail = listOf("مهام اليوم: ${Fmt.number(ar, 4)}") + tasks.map { it.title } +
+            "العادات المتبقية اليوم: ${Fmt.number(ar, 1)}"
+        assertEquals(listOf("متأخرة: Older task", "متأخرة: Past due") + arTail,
+            NotificationHelper.briefingLines(ar, summary, true))
+        assertEquals(listOf("المهام المتأخرة: ${Fmt.number(ar, 2)}") + arTail,
+            NotificationHelper.briefingLines(ar, summary, false))
+        for (context in listOf(en, ar)) {
+            val shown = NotificationHelper.briefingCard(context, summary, true)
+            val hidden = NotificationHelper.briefingCard(context, summary, false)
+            assertEquals(2, shown.overflow)
+            assertEquals(1, hidden.overflow)
+            assertEquals(listOf(R.drawable.dot_sahl_coral, R.drawable.dot_sahl_coral,
+                R.drawable.dot_sahl_emerald, R.drawable.dot_sahl_emerald, R.drawable.dot_sahl_gold), shown.rows.map { it.dot })
+            assertEquals(context.getString(R.string.briefing_overdue_task, older.title), shown.rows.first().text)
+            assertEquals(context.getString(R.string.briefing_overdue_count, Fmt.number(context, 2)), hidden.rows.first().text)
+            assertFalse(hidden.rows.any { it.text.contains(older.title) || it.text.contains(overdue.title) })
+            assertEquals(context.getString(R.string.briefing_habits_count, Fmt.number(context, 1)), shown.rows.last().text)
+        }
+        assertTrue(MorningBriefingScheduler.showOverdueTitlesInBriefing(app))
+        MorningBriefingScheduler.setShowOverdueTitlesInBriefing(app, false)
+        assertFalse(MorningBriefingScheduler.showOverdueTitlesInBriefing(en))
     }
 
     @Test fun backupAndDatabasePreserveSettingsAndOldBackupDefaults() {

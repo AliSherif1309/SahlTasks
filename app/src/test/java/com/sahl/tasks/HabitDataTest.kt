@@ -12,10 +12,23 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class HabitDataTest {
-    @Test fun versionSixReminderSurvivesAddingExtraTimesColumn() {
+    @Test fun versionSixPreservesRemindersAndDefaultsTaskFocusMinutes() {
         val app = RuntimeEnvironment.getApplication()
         app.deleteDatabase(TaskDb.NAME)
         app.openOrCreateDatabase(TaskDb.NAME, Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL("""CREATE TABLE tasks (
+                id TEXT PRIMARY KEY NOT NULL, list_id TEXT, title TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '',
+                due_date_epoch_day INTEGER, due_time_min INTEGER, priority INTEGER NOT NULL DEFAULT 0,
+                is_completed INTEGER NOT NULL DEFAULT 0, completed_at INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0, tags_csv TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0,
+                deleted_at INTEGER NOT NULL DEFAULT 0, trashed_at INTEGER NOT NULL DEFAULT 0,
+                reminder_offset_min INTEGER NOT NULL DEFAULT -1, recurrence_rule TEXT NOT NULL DEFAULT '',
+                prayer_anchor TEXT NOT NULL DEFAULT '', extra_reminders_json TEXT NOT NULL DEFAULT '[]',
+                is_pinned_notification INTEGER NOT NULL DEFAULT 0, constant_alert_interval_min INTEGER NOT NULL DEFAULT 0,
+                is_pinned_to_top INTEGER NOT NULL DEFAULT 0
+            )""")
+            db.execSQL("INSERT INTO tasks (id, title) VALUES ('t', 'Read')")
             db.execSQL("""CREATE TABLE habits (
                 id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, notes TEXT NOT NULL,
                 frequency_type TEXT NOT NULL, weekdays_csv TEXT NOT NULL, weekly_target INTEGER NOT NULL,
@@ -29,6 +42,7 @@ class HabitDataTest {
             db.version = 6
         }
         TaskDb(app).use { db ->
+            assertEquals(Task("t", title = "Read"), db.task("t"))
             val habit = db.habits().single()
             assertEquals(listOf(480), habit.reminderTimes())
             assertEquals("fajr", habit.prayerAnchor)

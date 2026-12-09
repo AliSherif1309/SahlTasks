@@ -26,7 +26,7 @@ class TaskDb(
 ) : SQLiteOpenHelper(context, NAME, null, VERSION) {
     companion object {
         const val NAME = "sahl_tasks.db"
-        const val VERSION = 7
+        const val VERSION = 8
         private val PHASE_TWO_COLUMNS = listOf(
             "reminder_offset_min INTEGER NOT NULL DEFAULT -1",
             "recurrence_rule TEXT NOT NULL DEFAULT ''",
@@ -85,6 +85,7 @@ class TaskDb(
         addHabitReminderColumn(db)
         addNotificationColumns(db)
         addOrganizationSchema(db)
+        addFocusSchema(db)
         db.execSQL("CREATE INDEX idx_tasks_list ON tasks(list_id, deleted_at)")
         db.execSQL("CREATE INDEX idx_items_task ON checklist_items(task_id, deleted_at)")
     }
@@ -96,6 +97,15 @@ class TaskDb(
         if (oldVersion < 5) addNotificationColumns(db)
         if (oldVersion < 6) addOrganizationSchema(db)
         if (oldVersion < 7) addHabitReminderColumn(db)
+        if (oldVersion < 8) addFocusSchema(db)
+    }
+
+    private fun addFocusSchema(db: SQLiteDatabase) {
+        addTaskColumns(db, listOf("focus_minutes INTEGER NOT NULL DEFAULT 0"))
+        db.execSQL("CREATE TABLE IF NOT EXISTS focus_sessions (id TEXT PRIMARY KEY NOT NULL)")
+        addMissingColumns(db, "focus_sessions", listOf(
+            "epoch_day INTEGER NOT NULL DEFAULT 0", "minutes INTEGER NOT NULL DEFAULT 0",
+        ))
     }
 
     private fun addOrganizationSchema(db: SQLiteDatabase) {
@@ -216,6 +226,7 @@ class TaskDb(
         extraReminders = FolderSyncEngine.readReminders(org.json.JSONArray(str("extra_reminders_json"))),
         isPinnedNotification = long("is_pinned_notification") != 0L,
         isPinnedToTop = long("is_pinned_to_top") != 0L,
+        focusMinutes = long("focus_minutes").toInt(),
         constantAlertIntervalMin = long("constant_alert_interval_min").toInt().validAlertInterval(),
     )
     private fun Cursor.toItem() = ChecklistItem(str("id"), str("task_id"), str("text"), long("is_done") != 0L,
@@ -239,6 +250,7 @@ class TaskDb(
         put("extra_reminders_json", FolderSyncEngine.remindersJson(t).toString())
         put("is_pinned_notification", if (t.isPinnedNotification) 1 else 0)
         put("is_pinned_to_top", if (t.isPinnedToTop) 1 else 0)
+        put("focus_minutes", t.focusMinutes.coerceAtLeast(0))
         put("constant_alert_interval_min", t.constantAlertIntervalMin.validAlertInterval())
     }
     private fun values(i: ChecklistItem) = ContentValues().apply {
@@ -300,7 +312,37 @@ class TaskDb(
 
     fun snapshot(deviceId: String, now: Long, includeTemplates: Boolean = false): Snapshot =
         Snapshot(deviceId, now, lists(true), tasks(true), allItems(true), habits = habits(true),
-            habitLogs = habitLogs(includeDeleted = true), taskTemplates = if (includeTemplates) templates() else emptyList())
+            habitLogs = habitLogs(includeDeleted = true), taskTemplates = if (includeTemplates) templates() else emptyList(),
+            focusSessions = if (includeTemplates) focusSessions() else emptyList())
+
+    private fun focusSessions(): List<FocusSessionLog> =
+        query("SELECT * FROM focus_sessions ORDER BY epoch_day, id", null) {
+            FocusSessionLog(str("id"), long("epoch_day"), long("minutes").toInt())
+        }
+
+    fun focusMinutes(day: Long): Int = query(
+        "SELECT COALESCE(SUM(minutes), 0) AS total FROM focus_sessions WHERE epoch_day = ?",
+        arrayOf(day.toString()),
+    ) { long("total").coerceAtMost(Int.MAX_VALUE.toLong()).toInt() }.single()
+
+    private fun insertFocusSession(session: FocusSessionLog): Long = writableDatabase.insertWithOnConflict(
+        "focus_sessions", null, ContentValues().apply {
+            put("id", session.id)
+            put("epoch_day", session.epochDay)
+            put("minutes", session.minutes)
+        }, SQLiteDatabase.CONFLICT_IGNORE,
+    )
+
+    fun recordFocus(session: FocusSessionLog, taskId: String?) {
+        if (session.minutes <= 0) return
+        transaction {
+            if (insertFocusSession(session) == -1L || taskId == null) return@transaction
+            writableDatabase.execSQL(
+                "UPDATE tasks SET focus_minutes = MIN(2147483647, focus_minutes + ?) WHERE id = ? AND deleted_at = 0",
+                arrayOf(session.minutes, taskId),
+            )
+        }
+    }
 
     fun templates(): List<TaskTemplate> =
         query("SELECT * FROM task_templates ORDER BY created_at DESC, id", null) {
@@ -424,13 +466,24 @@ class TaskDb(
         lists: List<TaskList>, tasks: List<Task>, items: List<ChecklistItem>,
         habits: List<Habit> = emptyList(), logs: List<HabitLog> = emptyList(),
         replaceTemplates: List<TaskTemplate>? = null,
+        replaceFocusSessions: List<FocusSessionLog>? = null,
     ) {
         transaction {
             lists.forEach { upsert(it) }
-            tasks.forEach { upsert(it) }
+            tasks.forEach { incoming ->
+                // Folder sync does not carry focus history. Retain local totals on merged task rows.
+                val focusMinutes = if (replaceFocusSessions == null) {
+                    task(incoming.id, includeDeleted = true)?.focusMinutes ?: incoming.focusMinutes
+                } else incoming.focusMinutes
+                upsert(incoming.copy(focusMinutes = focusMinutes))
+            }
             items.forEach { upsert(it) }
             habits.forEach { upsert(it) }
             logs.forEach { upsert(it) }
+            if (replaceFocusSessions != null) {
+                writableDatabase.delete("focus_sessions", null, null)
+                replaceFocusSessions.forEach { insertFocusSession(it) }
+            }
             if (replaceTemplates != null) {
                 writableDatabase.delete("task_templates", null, null)
                 replaceTemplates.forEach { upsert(it) }
@@ -541,7 +594,7 @@ class TaskRepo private constructor(val app: Context) {
         else if (stored.deletedAt == 0L) db.upsert(t.copy(
             isCompleted = stored.isCompleted, completedAt = stored.completedAt,
             trashedAt = stored.trashedAt, isPinnedNotification = stored.isPinnedNotification,
-            isPinnedToTop = stored.isPinnedToTop, updatedAt = stamp(),
+            isPinnedToTop = stored.isPinnedToTop, focusMinutes = stored.focusMinutes, updatedAt = stamp(),
         ))
     }, done)
 

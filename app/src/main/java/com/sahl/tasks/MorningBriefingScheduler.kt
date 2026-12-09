@@ -14,6 +14,7 @@ import java.time.ZoneId
 internal object MorningBriefingScheduler {
     private const val ENABLED = "enabled"
     private const val MINUTES = "minutes"
+    private const val SHOW_OVERDUE_TITLES = "show_overdue_titles"
     private const val ARMED = "armed"
     private const val LAST_DAY = "last_day"
     private const val NOTIFICATION_ID = 2
@@ -22,6 +23,12 @@ internal object MorningBriefingScheduler {
 
     fun enabled(context: Context): Boolean = prefs(context).getBoolean(ENABLED, false)
     fun time(context: Context): Int = prefs(context).getInt(MINUTES, 8 * 60)
+
+    fun showOverdueTitlesInBriefing(context: Context): Boolean = prefs(context).getBoolean(SHOW_OVERDUE_TITLES, true)
+
+    fun setShowOverdueTitlesInBriefing(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean(SHOW_OVERDUE_TITLES, show).apply()
+    }
 
     fun setEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(ENABLED, enabled).remove(ARMED).apply()
@@ -72,22 +79,23 @@ internal object MorningBriefingScheduler {
         preview(context, db, allowEmpty = false)
     }
 
-    data class Summary(val todayCount: Int, val overdue: Int, val habits: Int, val titles: List<String>) {
+    data class Summary(
+        val todayCount: Int,
+        val overdue: Int,
+        val habits: Int,
+        val titles: List<String>,
+        val overdueTitles: List<String>,
+    ) {
         val empty get() = todayCount == 0 && overdue == 0 && habits == 0
-
-        fun lines(context: Context): List<String> = listOf(
-            context.getString(R.string.briefing_tasks_count, Fmt.number(context, todayCount)),
-            context.getString(R.string.briefing_overdue_count, Fmt.number(context, overdue)),
-            context.getString(R.string.briefing_habits_count, Fmt.number(context, habits)),
-        )
     }
 
     fun summarize(date: LocalDate, tasks: List<Task>, habits: List<Habit>, logs: List<HabitLog>): Summary {
         val day = date.toEpochDay()
         val due = tasks.filter { TaskRules.isVisibleIn(it, SmartView.TODAY, null, day) }
         val today = TaskRules.sort(due.filter { it.dueDateEpochDay == day }, SortMode.DUE, SmartView.TODAY)
+        val overdue = TaskRules.sort(due.filter { it.dueDateEpochDay != day }, SortMode.DUE, SmartView.TODAY)
         val remaining = habits.count { HabitEngine.remainsToday(it, logs, date) }
-        return Summary(today.size, due.size - today.size, remaining, today.take(3).map { it.title })
+        return Summary(today.size, overdue.size, remaining, today.map { it.title }, overdue.map { it.title })
     }
 
     fun preview(context: Context, db: TaskDb, allowEmpty: Boolean = true): Boolean {
@@ -106,14 +114,8 @@ internal object MorningBriefingScheduler {
             .setAction(MainActivity.ACTION_OPEN_TODAY)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val lines = summary.lines(localized)
-        val style = Notification.InboxStyle()
-        (lines + summary.titles).forEach { style.addLine(it) }
-        val notification = Notification.Builder(localized, NotificationHelper.BRIEFING_CHANNEL)
-            .setSmallIcon(R.drawable.ic_sahl_mono)
-            .setContentTitle(title)
-            .setContentText(lines.first())
-            .setStyle(style)
+        val notification = NotificationHelper.briefing(localized, Notification.Builder(localized, NotificationHelper.BRIEFING_CHANNEL),
+            title, summary, showOverdueTitlesInBriefing(context))
             .setContentIntent(open)
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)

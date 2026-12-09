@@ -340,7 +340,7 @@ internal class HabitEditor(
     private var weekly = saved?.getInt("weekly") ?: initial.weeklyTarget.coerceIn(1, 7)
     private var target = saved?.getInt("target") ?: initial.targetCount.coerceAtLeast(1)
     private var color = saved?.getString("color") ?: initial.colorHex
-    private var reminders = saved?.getIntArray("reminders")?.toList() ?: initial.reminderTimes()
+    private var reminders = normalizeHabitReminderTimes(saved?.getIntArray("reminders")?.toList() ?: initial.reminderTimes())
     private var prayer = saved?.getString("prayer") ?: initial.prayerAnchor
     private val name = input(R.string.habit_name, saved?.getString("name") ?: initial.name)
     private val notes = if (includeNotes) input(R.string.hd_notes, saved?.getString("notes") ?: initial.notes, multiline = true) else null
@@ -509,6 +509,9 @@ internal class HabitEditor(
 
     private fun renderReminders() {
         reminderSection.removeAllViews()
+        reminderSection.addView(SahlUi.label(activity, activity.getString(R.string.hd_reminder_usage,
+            activity.habitNumber(reminders.size), activity.habitNumber(MAX_HABIT_REMINDERS)), p, 12f, color = p.muted),
+            SahlUi.lp(bottom = dp(6)))
         if (reminders.isEmpty()) {
             reminderSection.addView(heading(R.string.hd_no_reminder))
         } else {
@@ -520,9 +523,9 @@ internal class HabitEditor(
                 val time = java.time.LocalTime.of(minutes / 60, minutes % 60).format(formatter)
                 val chip = activity.habitRow().apply {
                     tag = "habit_reminder_chip"
-                    background = SahlUi.shape(p.surfaceAlt, dp(22), dp(1), p.ring)
+                    background = SahlUi.shape(p.greenSoft, dp(22), dp(1), HABIT_GOLD)
                     setPaddingRelative(dp(12), 0, dp(2), 0)
-                    addView(SahlUi.icon(activity, R.drawable.ic_time, p.green), SahlUi.lp(dp(18), dp(18)))
+                    addView(SahlUi.icon(activity, R.drawable.ic_time, if (p.dark) HABIT_EMERALD else 0xFF0E4D3B.toInt()), SahlUi.lp(dp(18), dp(18)))
                     addView(SahlUi.label(activity, time, p, 14f).apply {
                         setPaddingRelative(dp(6), 0, 0, 0)
                     }, SahlUi.lp(WRAP_CONTENT))
@@ -555,8 +558,13 @@ internal class HabitEditor(
         val minutes = reminders.lastOrNull() ?: 9 * 60
         val theme = if (p.dark) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert
         val dialog = TimePickerDialog(activity, theme, { _, hour, minute ->
-            reminders = normalizeHabitReminderTimes(reminders + (hour * 60 + minute))
-            renderReminders()
+            val picked = hour * 60 + minute
+            if (picked in reminders) {
+                android.widget.Toast.makeText(activity, R.string.hd_reminder_duplicate, android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                reminders = normalizeHabitReminderTimes(reminders + picked)
+                renderReminders()
+            }
         }, minutes / 60, minutes % 60, android.text.format.DateFormat.is24HourFormat(activity))
         dialog.setTitle(activity.getString(R.string.add_task_reminder))
         dialog.show()
