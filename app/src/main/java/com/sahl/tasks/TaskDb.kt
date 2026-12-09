@@ -289,6 +289,37 @@ class TaskDb(
         return true
     }
 
+    /** CSV re-import is additive: preserve local edits and only backfill missing recurrence. */
+    fun applyTickTickImport(result: TickTickImporter.Result) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            result.newLists.forEach { upsert(it) }
+            val existing = tasks(includeDeleted = true).toMutableList()
+            val inserted = hashSetOf<String>()
+            for (incoming in result.tasks) {
+                val match = existing.firstOrNull { it.id == incoming.id }
+                    ?: existing.firstOrNull { it.deletedAt == 0L && it.trashedAt == 0L &&
+                        it.title == incoming.title && it.listId == incoming.listId &&
+                        it.dueDateEpochDay == incoming.dueDateEpochDay && it.dueTimeMin == incoming.dueTimeMin }
+                if (match == null) {
+                    upsert(incoming)
+                    existing.add(incoming)
+                    inserted.add(incoming.id)
+                } else if (match.deletedAt == 0L && match.trashedAt == 0L &&
+                    (match.recurrenceRule.isBlank() || match.recurrenceRule.equals("None", true)) &&
+                    incoming.recurrenceRule.isNotBlank()) {
+                    val updated = match.copy(recurrenceRule = incoming.recurrenceRule,
+                        updatedAt = maxOf(incoming.updatedAt, match.updatedAt + 1))
+                    upsert(updated)
+                    existing[existing.indexOf(match)] = updated
+                }
+            }
+            result.checklistItems.filter { it.taskId in inserted }.forEach { upsert(it) }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
     /** Writes many records atomically (sync merge, import, restore). */
     fun applyAll(lists: List<TaskList>, tasks: List<Task>, items: List<ChecklistItem>, habits: List<Habit> = emptyList(), logs: List<HabitLog> = emptyList()) {
         val db = writableDatabase
