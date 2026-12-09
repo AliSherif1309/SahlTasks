@@ -9,6 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -104,7 +105,8 @@ class LaunchSmokeTest {
             val repo = TaskRepo.get(app)
             val id = Ids.uuid()
             repo.db.upsert(Habit(id, "Reading", notes = "Original notes", goalType = HabitGoal.COUNT,
-                targetCount = 3, colorHex = "#123456", reminderTimeMin = 480, prayerAnchor = "fajr"))
+                targetCount = 3, colorHex = "#123456", prayerAnchor = "fajr")
+                .withReminderTimes(listOf(480, 600)))
             repo.db.upsert(HabitLog(id, Fmt.today(), 1, updatedAt = 1))
             val intent = Intent(app, HabitDetailActivity::class.java).putExtra(HabitDetailActivity.EXTRA_HABIT_ID, id)
             val ctrl = Robolectric.buildActivity(HabitDetailActivity::class.java, intent).setup()
@@ -148,8 +150,10 @@ class LaunchSmokeTest {
 
             clickLabel(root, activity.getString(R.string.hd_check_off))
             assertEquals(View.GONE, tagged("habit_count_picker").visibility)
-            tapDescription(R.string.clear)
-            assertTrue(descendants(root).filterIsInstance<TextView>().any { it.text.toString() == activity.getString(R.string.hd_no_reminder) })
+            val reminderChips = descendants(root).filter { it.tag == "habit_reminder_chip" }.toList()
+            assertEquals(2, reminderChips.size)
+            assertTrue(descendants(reminderChips.first()).single { it.isClickable }.performClick())
+            assertEquals(1, descendants(root).count { it.tag == "habit_reminder_chip" })
             name.setText("Unsaved reading")
             val next = descendants(activity.window.decorView).first { it.contentDescription?.toString() == activity.getString(R.string.hd_next) }
             assertTrue(next.performClick())
@@ -174,6 +178,8 @@ class LaunchSmokeTest {
             rotated.saveInstanceState(restored)
             assertEquals(state.getInt("year"), restored.getInt("year"))
             assertEquals(state.getInt("month"), restored.getInt("month"))
+            assertArrayEquals(intArrayOf(600), restored.getBundle("editor")?.getIntArray("reminders"))
+            assertEquals("fajr", restored.getBundle("editor")?.getString("prayer"))
             assertEquals("Reading", repo.db.habits().single { it.id == id }.name)
             rotated.pause().stop().destroy()
         }
@@ -218,10 +224,13 @@ class LaunchSmokeTest {
             assertEquals(View.GONE, descendants(sheetRoot).single { it.tag == "habit_count_picker" }.visibility)
             clickLabel(sheetRoot, activity.getString(R.string.habit_count))
             assertEquals(View.VISIBLE, descendants(sheetRoot).single { it.tag == "habit_count_picker" }.visibility)
-            clickLabel(sheetRoot, activity.getString(R.string.hd_no_reminder))
+            clickLabel(sheetRoot, activity.getString(R.string.add_task_reminder))
             val timePicker = ShadowDialog.getLatestDialog()
             assertTrue(timePicker is android.app.TimePickerDialog)
-            timePicker.dismiss()
+            (timePicker as android.app.TimePickerDialog).updateTime(10, 30)
+            assertTrue(timePicker.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick())
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, descendants(sheetRoot).count { it.tag == "habit_reminder_chip" })
             sheet.dismiss()
             ctrl.pause().stop().destroy()
             repo.db.upsert(check.copy(deletedAt = 1)); repo.db.upsert(count.copy(deletedAt = 1))

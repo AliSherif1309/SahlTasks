@@ -103,7 +103,22 @@ data class Habit(
     val unitLabel: String = "", val colorHex: String = DEFAULT_LIST_COLOR,
     val reminderTimeMin: Int? = null, val prayerAnchor: String = "", val isArchived: Boolean = false,
     val sortOrder: Long = 0, val createdAt: Long = 0, val updatedAt: Long = 0, val deletedAt: Long = 0,
+    val extraReminderTimes: List<Int> = emptyList(),
 )
+
+internal const val MAX_HABIT_REMINDERS = 5
+
+internal fun normalizeHabitReminderTimes(times: List<Int>): List<Int> =
+    times.filter { it in 0..1439 }.distinct().sorted().take(MAX_HABIT_REMINDERS)
+
+internal fun Habit.reminderTimes(): List<Int> =
+    normalizeHabitReminderTimes(listOfNotNull(reminderTimeMin) + extraReminderTimes)
+
+internal fun Habit.withReminderTimes(times: List<Int>): Habit {
+    val sorted = normalizeHabitReminderTimes(times)
+    return copy(reminderTimeMin = sorted.firstOrNull(), extraReminderTimes = sorted.drop(1))
+}
+
 data class HabitLog(
     val habitId: String, val epochDay: Long, val value: Int = 0, val note: String = "",
     val updatedAt: Long = 0, val deletedAt: Long = 0,

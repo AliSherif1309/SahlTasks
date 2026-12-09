@@ -20,6 +20,39 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
 class HabitReminderReceiverTest {
+    @Test fun bootRestoresEverySlotAndEditsArchiveAndDeleteCancelUnusedAlarms() {
+        val app = RuntimeEnvironment.getApplication()
+        val repo = TaskRepo.get(app)
+        val manager = shadowOf(app.getSystemService(AlarmManager::class.java))
+        val habit = Habit("multi-habit", "Read").withReminderTimes(listOf(360, 540, 720, 900, 1080))
+        fun alarmCount() = manager.scheduledAlarms.count {
+            shadowOf(it.operation).savedIntent?.action == TaskReminderReceiver.HABIT_REMINDER
+        }
+        fun drain() {
+            val barrier = CountDownLatch(1)
+            repo.io({ barrier.countDown() })
+            assertTrue(barrier.await(10, TimeUnit.SECONDS))
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+
+        repo.db.upsert(habit)
+        TaskReminderReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        drain()
+        assertEquals(5, alarmCount())
+        repo.saveHabit(habit.withReminderTimes(listOf(540, 900)))
+        drain()
+        assertEquals(2, alarmCount())
+        repo.archiveHabit(habit.id, true)
+        drain()
+        assertEquals(0, alarmCount())
+        repo.archiveHabit(habit.id, false)
+        drain()
+        assertEquals(2, alarmCount())
+        repo.deleteHabit(habit.id)
+        drain()
+        assertEquals(0, alarmCount())
+    }
+
     @Test fun reminderAndDoneWriteLogDismissAndRearm() {
         val app = RuntimeEnvironment.getApplication()
         val repo = TaskRepo.get(app)

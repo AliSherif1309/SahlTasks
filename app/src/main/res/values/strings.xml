@@ -236,7 +236,7 @@
     <string name="hd_weekly">Weekly target</string>
     <string name="hd_unit">Unit</string>
     <string name="hd_color">Color</string>
-    <string name="hd_reminder">Reminder time</string>
+    <string name="hd_reminder">Reminders</string>
     <string name="hd_prayer">Prayer anchor</string>
     <string name="hd_invalid">Enter a valid value.</string>
     <string name="hd_current">Current streak</string>
