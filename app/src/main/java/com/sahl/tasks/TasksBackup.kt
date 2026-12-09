@@ -16,7 +16,7 @@ object TasksBackup {
 
     class BackupException(msg: String, cause: Throwable? = null) : Exception(msg, cause)
 
-    fun export(snapshot: Snapshot): String = FolderSyncEngine.toJsonObject(snapshot).apply {
+    fun export(snapshot: Snapshot): String = FolderSyncEngine.toJsonObject(snapshot.copy(habits = snapshot.habits.map { it.withReminderTimes(it.reminderTimes()) })).apply {
         val tasks = getJSONArray("tasks")
         snapshot.tasks.forEachIndexed { index, task -> tasks.getJSONObject(index).put("focusMinutes", task.focusMinutes) }
         put("focusSessions", JSONArray().apply {
@@ -106,6 +106,7 @@ object TasksBackup {
                 task.getString("id") to task.optInt("focusMinutes").coerceAtLeast(0)
             }
             s.copy(tasks = s.tasks.map { it.copy(focusMinutes = minutes.getValue(it.id)) },
+                habits = s.habits.map { it.withReminderTimes(it.reminderTimes()) },
                 taskTemplates = templates, focusSessions = readFocusSessions(document))
         } catch (e: Exception) {
             throw BackupException("Invalid focus history", e)
@@ -133,7 +134,7 @@ object TasksBackup {
         val tl = current.lists.filter { it.id !in keepL && it.deletedAt == 0L }.map { it.copy(deletedAt = now, updatedAt = now) }
         val tt = current.tasks.filter { it.id !in keepT && it.deletedAt == 0L }.map { it.copy(deletedAt = now, updatedAt = now) }
         val ti = current.checklistItems.filter { it.id !in keepI && it.deletedAt == 0L }.map { it.copy(deletedAt = now, updatedAt = now) }
-        val bh = backup.habits.map { it.copy(updatedAt = now) }
+        val bh = backup.habits.map { it.withReminderTimes(it.reminderTimes()).copy(updatedAt = now) }
         val bg = backup.habitLogs.map { it.copy(updatedAt = now) }
         val keepH = bh.map { it.id }.toSet(); val keepG = bg.map { it.id }.toSet()
         val th = current.habits.filter { it.id !in keepH && it.deletedAt == 0L }.map { it.copy(deletedAt = now, updatedAt = now) }
