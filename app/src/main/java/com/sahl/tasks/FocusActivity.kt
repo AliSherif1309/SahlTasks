@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -51,7 +52,7 @@ class FocusActivity : SahlActivity() {
             }
             if (displayedDay != Fmt.today()) refreshTotals()
             updateClock(session)
-            handler.postDelayed(this, 250)
+            handler.postDelayed(this, 500)
         }
     }
 
@@ -77,7 +78,7 @@ class FocusActivity : SahlActivity() {
             SahlUi.lp(start = dp(6)))
         root.addView(bar)
         body = column().apply { setPadding(dp(14), dp(6), dp(14), dp(24)) }
-        root.addView(ScrollView(this).apply { addView(body) }, SahlUi.lp())
+        root.addView(ScrollView(this).apply { addView(body) }, SahlUi.lp(MATCH_PARENT, 0, 1f))
         setRoot(root)
         render()
     }
@@ -128,7 +129,10 @@ class FocusActivity : SahlActivity() {
             else -> R.string.focus_running
         }
         timer.addView(SahlUi.label(this, getString(status), p, 16f, bold = true))
-        countdown = SahlUi.label(this, "", p, 52f, bold = true, color = p.green).apply { gravity = Gravity.CENTER }
+        countdown = SahlUi.label(this, "", p, 52f, bold = true, color = p.green).apply {
+            gravity = Gravity.CENTER
+            textDirection = View.TEXT_DIRECTION_LTR
+        }
         timer.addView(countdown, SahlUi.lp(bottom = dp(8)))
         dailyTotal = SahlUi.label(this, getString(R.string.focus_daily_total, Fmt.number(this, total)), p, 14f, color = p.muted)
         timer.addView(dailyTotal)
@@ -265,14 +269,15 @@ class FocusActivity : SahlActivity() {
     private fun updateClock(session: FocusTimer.Session?) {
         val remaining = session?.remaining(FocusTimer.clock(this)) ?: (minutes * FocusTimer.MINUTE_MS)
         val seconds = (remaining + 999) / 1000
-        countdown.text = getString(R.string.focus_clock, digits.format(seconds / 60), digits.format(seconds % 60))
-        countdown.textDirection = View.TEXT_DIRECTION_LTR
+        val clockText = getString(R.string.focus_clock, digits.format(seconds / 60), digits.format(seconds % 60))
+        if (countdown.text != clockText) countdown.text = clockText
         if (session != null && session.started != null && remaining == 0L && expiryRequested != session.id) {
             expiryRequested = session.id
             repo.io({ FocusTimer.reconcile(repo.app, it, session.id) }, failed = { expiryRequested = null })
         }
-        if (session != null && !session.isBreak && session.started != null && remaining > 0 && FocusTimer.keepAwake(this)) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val awake = session != null && !session.isBreak && session.started != null && remaining > 0 && FocusTimer.keepAwake(this)
+        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        val keepingAwake = window.attributes.flags and flag != 0
+        if (awake != keepingAwake) window.setFlags(if (awake) flag else 0, flag)
     }
 }

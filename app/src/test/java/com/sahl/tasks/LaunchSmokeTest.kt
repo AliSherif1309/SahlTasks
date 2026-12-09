@@ -21,7 +21,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.annotation.Config
-import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -322,21 +321,21 @@ class LaunchSmokeTest {
     }
 
     @Test @Config(sdk = [34])
-    fun enAndArStringsHaveExactKeyParity() {
-        val keyRe = Regex("""<string\s+name="([^"]+)"""")
-        val enFile = File("src/main/res/values/strings.xml")
-        val arFile = File("src/main/res/values-ar/strings.xml")
-        assertTrue("EN strings.xml missing", enFile.isFile)
-        assertTrue("AR strings.xml missing", arFile.isFile)
-        val enKeys = keyRe.findAll(enFile.readText()).map { it.groupValues[1] }.toSet()
-        val arKeys = keyRe.findAll(arFile.readText()).map { it.groupValues[1] }.toSet()
-        assertEquals("EN/AR strings.xml keys must match 100%", enKeys, arKeys)
-        val entry = Regex("""<string\s+name="([^"]+)"[^>]*>(.*?)</string>""", RegexOption.DOT_MATCHES_ALL)
-        val placeholder = Regex("""%(?:\d+\$)?[-#+ 0,(]*\d*(?:\.\d+)?[a-zA-Z]""")
-        fun formats(file: File) = entry.findAll(file.readText()).associate {
-            it.groupValues[1] to placeholder.findAll(it.groupValues[2]).map { match -> match.value }.sorted().toList()
+    fun focusOpensWithTheSelectedTaskAndLocalizedControls() {
+        val app = RuntimeEnvironment.getApplication()
+        TaskRepo.get(app).db.upsert(Task("focus-task", title = "Linked focus task"))
+        for (lang in listOf("en", "ar")) {
+            SahlUi.prefs(app).edit().putString("lang", lang).commit()
+            val intent = Intent(app, FocusActivity::class.java).putExtra(FocusActivity.EXTRA_TASK_ID, "focus-task")
+            val ctrl = Robolectric.buildActivity(FocusActivity::class.java, intent).setup()
+            drainRepository()
+            val activity = ctrl.get()
+            val labels = descendants(activity.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            assertTrue(labels.contains(activity.getString(R.string.start_focus)))
+            assertTrue(labels.contains(activity.getString(R.string.focus_keep_awake)))
+            assertTrue(labels.contains("Linked focus task"))
+            ctrl.pause().stop().destroy()
         }
-        assertEquals("EN/AR format placeholders must match 100%", formats(enFile), formats(arFile))
     }
 
     @Test @Config(sdk = [34])

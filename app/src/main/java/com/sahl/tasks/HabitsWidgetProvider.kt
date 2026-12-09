@@ -33,7 +33,7 @@ class HabitsWidgetProvider : AppWidgetProvider() {
         val repo = TaskRepo.get(context)
         repo.io({ db ->
             val today = LocalDate.now()
-            val changed = id != null && day == today.toEpochDay() && logToday(db, id, today, repo.stamp())
+            val changed = id != null && day == today.toEpochDay() && logToday(repo.app, db, id, today, repo.stamp())
             repo.refreshSurfaces(db)
             changed
         }, { changed ->
@@ -74,13 +74,14 @@ class HabitsWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        internal fun logToday(db: TaskDb, id: String, date: LocalDate, stamp: Long): Boolean {
+        private fun logToday(context: Context, db: TaskDb, id: String, date: LocalDate, stamp: Long): Boolean {
             val habit = db.habits().firstOrNull { it.id == id && scheduled(it, date) } ?: return false
             val day = date.toEpochDay()
             val previous = db.habitLogs(id, day, day).firstOrNull()
             val value = previous?.value ?: 0
             if (value >= target(habit)) return false
             db.upsert(HabitLog(id, day, value + 1, previous?.note.orEmpty(), stamp))
+            if (value + 1 == target(habit)) TaskScheduler.dismissHabit(context, id)
             return true
         }
 

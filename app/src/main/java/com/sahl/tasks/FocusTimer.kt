@@ -117,10 +117,18 @@ internal object FocusTimer {
     }
 
     fun reconcile(context: Context, db: TaskDb, id: String? = null) {
-        val session = current(context)?.takeIf { it.started != null && (id == null || it.id == id) } ?: return
+        val session = current(context)?.takeIf { id == null || it.id == id } ?: return
+        val started = session.started ?: return
         val now = clock(context)
         val remaining = session.remaining(now)
-        if (remaining == 0L) finish(context, db, session, now) else arm(context, db, session, remaining)
+        if (remaining == 0L) {
+            finish(context, db, session, now)
+            return
+        }
+        val active = if (started.boot != now.boot || now.elapsed < started.elapsed) {
+            session.pause(now).resume(now).also { save(context, it) }
+        } else session
+        arm(context, db, active, remaining)
     }
 
     private fun finish(context: Context, db: TaskDb, session: Session, now: Clock) {
