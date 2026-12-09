@@ -137,7 +137,8 @@ object TaskScheduler {
 
         val boundary = broadcast(context, TaskReminderReceiver.BOUNDARY)
         val hasWidgets = if (updateWidgets) TasksWidgetProvider.refresh(context, db) else TasksWidgetProvider.hasWidgets(context)
-        val boundaryDay = if (hasWidgets || queryPrayers || db.habits().any { !it.isArchived && it.prayerAnchor.isNotEmpty() }) day + 1 else anchorDay?.minus(1)
+        val hasHabitWidgets = if (updateWidgets) HabitsWidgetProvider.refresh(context, db) else HabitsWidgetProvider.hasWidgets(context)
+        val boundaryDay = if (hasWidgets || hasHabitWidgets || queryPrayers || db.habits().any { !it.isArchived && it.prayerAnchor.isNotEmpty() }) day + 1 else anchorDay?.minus(1)
         val midnight = boundaryDay?.let { runCatching { LocalDate.ofEpochDay(it).atStartOfDay(zone).toInstant().toEpochMilli() }.getOrNull() }
         if (midnight != null) manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, midnight, boundary)
         else manager.cancel(boundary)

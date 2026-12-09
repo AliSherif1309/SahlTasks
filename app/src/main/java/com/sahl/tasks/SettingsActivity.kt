@@ -201,6 +201,15 @@ class SettingsActivity : SahlActivity() {
                     render()
                 }, time / 60, time % 60, DateFormat.is24HourFormat(this)).show()
             })
+            val showTitles = MorningBriefingScheduler.showOverdueTitlesInBriefing(this)
+            card.addView(SahlUi.toggleRow(this, p, getString(R.string.briefing_show_overdue_titles),
+                R.drawable.ic_time, showTitles) {
+                MorningBriefingScheduler.setShowOverdueTitlesInBriefing(this, !showTitles)
+                render()
+            }.apply {
+                isEnabled = enabled
+                alpha = if (enabled) 1f else 0.5f
+            })
             card.addView(SahlUi.chip(this, getString(R.string.briefing_preview), 0, p, selected = true) {
                 if (!NotificationHelper.requestPermission(this, REQ_BRIEFING_PREVIEW)) previewBriefing()
             }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, top = dp(4), bottom = dp(4), start = dp(10)))
@@ -453,7 +462,7 @@ class SettingsActivity : SahlActivity() {
                     val current = db.snapshot(devId, System.currentTimeMillis())
                     val plan = TasksBackup.restorePlan(parsed, current, repo.stamp())
                     db.applyAll(plan.lists, plan.tasks, plan.checklistItems, plan.habits, plan.habitLogs,
-                        replaceTemplates = plan.taskTemplates)
+                        replaceTemplates = plan.taskTemplates, replaceFocusSessions = plan.focusSessions)
                 }, {
                     SahlUi.dialog(this, getString(R.string.import_backup), getString(R.string.import_backup_done))
                 })

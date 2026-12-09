@@ -437,6 +437,42 @@ class LaunchSmokeTest {
         service.destroy()
     }
 
+    @Test @Config(sdk = [34])
+    fun habitsWidgetLogsScheduledHabitsAndRefreshesItsBadge() {
+        val app = RuntimeEnvironment.getApplication()
+        val db = TaskRepo.get(app).db
+        val date = java.time.LocalDate.now()
+        db.upsert(Habit("check", "Read"))
+        db.upsert(Habit("count", "Water", goalType = HabitGoal.COUNT, targetCount = 2))
+        db.upsert(Habit("archived", "Archived", isArchived = true))
+        db.upsert(Habit("off", "Off today", frequencyType = HabitFrequency.WEEKDAYS,
+            weekdaysCsv = date.minusDays(1).dayOfWeek.value.toString()))
+        assertEquals(listOf("check", "count"), HabitsWidgetProvider.rows(db, date).map { it.habit.id })
+
+        val manager = AppWidgetManager.getInstance(app)
+        val shadow = shadowOf(manager)
+        val id = shadow.createWidget(HabitsWidgetProvider::class.java, R.layout.widget_tasks)
+        val provider = HabitsWidgetProvider()
+        provider.onUpdate(app, manager, intArrayOf(id))
+        drainRepository()
+
+        fun log(idToLog: String) {
+            val row = HabitsWidgetProvider.rows(db, date).single { it.habit.id == idToLog }
+            val intent = HabitsWidgetProvider.fill(row).setAction("com.sahl.tasks.HABITS_WIDGET_LOG")
+            provider.onReceive(app, intent)
+            drainRepository()
+        }
+        log("check")
+        log("count")
+        assertEquals(listOf(1, 1), HabitsWidgetProvider.rows(db, date).map { it.value })
+        log("count")
+        log("count")
+        assertEquals(listOf(1, 2), HabitsWidgetProvider.rows(db, date).map { it.value })
+        val widget = shadow.getViewFor(id)
+        assertEquals(app.getString(R.string.widget_checklist, "2", "2"),
+            widget.findViewById<TextView>(R.id.widget_count).text.toString())
+    }
+
     @Test @Config(sdk = [30, 34])
     fun recurringCardsShowVectorEvenWithoutDueDateOrRemainingOccurrences() {
         val app = RuntimeEnvironment.getApplication()

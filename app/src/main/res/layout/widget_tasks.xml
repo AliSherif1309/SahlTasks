@@ -36,13 +36,13 @@
                 android:id="@+id/widget_count"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textColor="#D4AF37"
+                android:textColor="#D4A359"
                 android:textSize="12sp" />
         </LinearLayout>
 
         <ImageView
             android:id="@+id/widget_add"
-            android:layout_width="44dp"
+            android:layout_width="48dp"
             android:layout_height="48dp"
             android:contentDescription="@string/widget_quick_add"
             android:scaleType="center"
@@ -51,12 +51,12 @@
 
         <ImageView
             android:id="@+id/widget_refresh"
-            android:layout_width="44dp"
+            android:layout_width="48dp"
             android:layout_height="48dp"
             android:contentDescription="@string/widget_refresh"
             android:scaleType="center"
             android:src="@drawable/ic_sync"
-            android:tint="#D4AF37" />
+            android:tint="#D4A359" />
     </LinearLayout>
 
     <ListView

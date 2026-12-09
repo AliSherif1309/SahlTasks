@@ -5,7 +5,9 @@ import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.os.Build
 import android.content.pm.PackageManager
@@ -18,6 +20,76 @@ internal object NotificationHelper {
     const val BRIEFING_CHANNEL = "sahl_daily_briefing"
     private const val PIN_PREFIX = "pinned:"
     private const val PRESENTATION = "sahl_pin_presentation"
+
+    fun briefingLines(context: Context, summary: MorningBriefingScheduler.Summary, showOverdueTitles: Boolean): List<String> =
+        buildList {
+            if (showOverdueTitles && summary.overdueTitles.isNotEmpty()) {
+                summary.overdueTitles.forEach { add(context.getString(R.string.briefing_overdue_task, it)) }
+            } else {
+                add(context.getString(R.string.briefing_overdue_count, Fmt.number(context, summary.overdue)))
+            }
+            add(context.getString(R.string.briefing_tasks_count, Fmt.number(context, summary.todayCount)))
+            addAll(summary.titles)
+            add(context.getString(R.string.briefing_habits_count, Fmt.number(context, summary.habits)))
+        }
+
+    private const val FOCUS_RUNNING_CHANNEL = "sahl_focus_running"
+    private const val FOCUS_COMPLETE_CHANNEL = "sahl_focus_complete"
+    private const val FOCUS_RUNNING_ID = 3
+    private const val FOCUS_COMPLETE_ID = 4
+
+    private fun openFocus(context: Context): PendingIntent = PendingIntent.getActivity(
+        context, 0, Intent(context, FocusActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    fun showOngoingFocus(context: Context, session: FocusTimer.Session, remaining: Long, taskTitle: String?) {
+        if (!TaskScheduler.canNotify(context)) return
+        val localized = SahlUi.localize(context)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(
+            FOCUS_RUNNING_CHANNEL, localized.getString(R.string.focus_title), NotificationManager.IMPORTANCE_LOW,
+        ))
+        val notification = Notification.Builder(localized, FOCUS_RUNNING_CHANNEL)
+            .setSmallIcon(R.drawable.ic_focus_timer)
+            .setContentTitle(localized.getString(if (session.isBreak) R.string.focus_break_running else R.string.focus_running))
+            .setContentText(taskTitle)
+            .setWhen(System.currentTimeMillis() + remaining)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setShowWhen(true)
+            .setContentIntent(openFocus(context))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .addAction(Notification.Action.Builder(null, localized.getString(R.string.focus_pause),
+                FocusTimer.action(context, FocusTimer.PAUSE, session.id)).build())
+            .addAction(Notification.Action.Builder(null, localized.getString(R.string.focus_stop),
+                FocusTimer.action(context, FocusTimer.STOP, session.id)).build())
+            .build()
+        try { manager.notify(FOCUS_RUNNING_ID, notification) } catch (_: SecurityException) { }
+    }
+
+    fun showFocusCompletion(context: Context, isBreak: Boolean) {
+        if (!TaskScheduler.canNotify(context)) return
+        val localized = SahlUi.localize(context)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(
+            FOCUS_COMPLETE_CHANNEL, localized.getString(R.string.focus_completion_channel), NotificationManager.IMPORTANCE_DEFAULT,
+        ))
+        val notification = Notification.Builder(localized, FOCUS_COMPLETE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_focus_timer)
+            .setContentTitle(localized.getString(if (isBreak) R.string.focus_break_finished else R.string.focus_finished))
+            .setContentIntent(openFocus(context))
+            .setAutoCancel(true)
+            .build()
+        try { manager.notify(FOCUS_COMPLETE_ID, notification) } catch (_: SecurityException) { }
+    }
+
+    fun clearOngoingFocus(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(FOCUS_RUNNING_ID)
+
+    fun clearFocusCompletion(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(FOCUS_COMPLETE_ID)
 
     fun requestPermission(activity: Activity, requestCode: Int): Boolean {
         if (Build.VERSION.SDK_INT < 33 ||
