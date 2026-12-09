@@ -23,7 +23,9 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * Full task editor and unlimited checklist screen: title, multiline notes, list/due-date/time
@@ -53,6 +55,7 @@ class TaskDetailActivity : SahlActivity() {
     private lateinit var notesField: EditText
     private lateinit var tagsField: EditText
     private lateinit var metaChipsRow: LinearLayout
+    private lateinit var reminderCard: LinearLayout
     private lateinit var priorityRow: LinearLayout
     private lateinit var progressCount: TextView
     private lateinit var progressBar: SahlUi.ProgressBarView
@@ -131,6 +134,9 @@ class TaskDetailActivity : SahlActivity() {
         metaCard.addView(tagsField, SahlUi.lp())
         body.addView(metaCard, SahlUi.lp(bottom = dp(12)))
 
+        reminderCard = SahlUi.card(this, p)
+        body.addView(reminderCard, SahlUi.lp(bottom = dp(12)))
+
         // Unlimited Checklist card
         val checkCard = SahlUi.card(this, p)
         val checkHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -184,6 +190,25 @@ class TaskDetailActivity : SahlActivity() {
         loadTask()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        val current = task ?: return
+        if (!hasFocus) return
+        repo.io({ it.task(current.id) }, { stored ->
+            if (isDestroyed || stored == null || task !== current) return@io
+            if (current.isPinnedNotification != stored.isPinnedNotification || current.isCompleted != stored.isCompleted) {
+                task = current.copy(isPinnedNotification = stored.isPinnedNotification, isCompleted = stored.isCompleted)
+                renderHeader()
+                renderReminders()
+            }
+        })
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == NotificationHelper.PERMISSION_REQUEST) TaskScheduler.requestRefresh(this)
+    }
+
     override fun onPause() {
         super.onPause()
         flushTask()
@@ -223,6 +248,7 @@ class TaskDetailActivity : SahlActivity() {
             renderHeader()
             renderMetaChips()
             renderPriorityPills()
+            renderReminders()
             renderChecklist()
         })
     }
@@ -250,8 +276,9 @@ class TaskDetailActivity : SahlActivity() {
             repo.setCompleted(t, next) {
                 if (isDestroyed) return@setCompleted
                 completeBtn.isEnabled = true
-                task = task?.copy(isCompleted = next)
+                task = task?.copy(isCompleted = next, isPinnedNotification = false)
                 renderHeader()
+                renderReminders()
             }
         }
     }
@@ -286,13 +313,126 @@ class TaskDetailActivity : SahlActivity() {
 
         val timeLabel = t.dueTimeMin?.let { Fmt.time(this, it) } ?: getString(R.string.no_time)
         metaChipsRow.addView(SahlUi.chip(this, timeLabel, R.drawable.ic_time, p, t.dueTimeMin != null) { pickTime() })
-        TaskSchedulePicker.addChips(this, metaChipsRow, t) { updated ->
+        TaskSchedulePicker.addChips(this, metaChipsRow, t, showReminder = false) { updated ->
             task = updated
             dirty = true
             flushTask()
             renderMetaChips()
         }
         SahlUi.applyFont(metaChipsRow)
+    }
+
+    private fun renderReminders() {
+        val current = task ?: return
+        reminderCard.removeAllViews()
+        val choices = current.reminderChoices()
+        reminderCard.addView(SahlUi.label(this, getString(R.string.reminders_title), p, 16f, bold = true),
+            SahlUi.lp(bottom = dp(8)))
+        choices.forEach { reminder ->
+            val label = when (reminder) {
+                is TaskReminder.BeforeDue -> reminderLabel(reminder.minutes)
+                is TaskReminder.Exact -> Fmt.dateTime(this, reminder.at)
+            }
+            val chip = SahlUi.chip(this, label, R.drawable.ic_close, p, selected = true) {
+                val latest = task ?: return@chip
+                saveReminderSettings(latest.withReminderChoices(latest.reminderChoices() - reminder))
+            }.apply { contentDescription = getString(R.string.remove_task_reminder, label) }
+            reminderCard.addView(chip, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, bottom = dp(6)))
+        }
+        if (choices.size < MAX_TASK_REMINDERS) {
+            reminderCard.addView(SahlUi.chip(this, getString(R.string.add_task_reminder), R.drawable.ic_add, p) {
+                pickReminder()
+            }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, bottom = dp(10)))
+        }
+        val interval = current.constantAlertIntervalMin.validAlertInterval()
+        reminderCard.addView(SahlUi.label(this, getString(R.string.persistent_alert), p, 14f, bold = true),
+            SahlUi.lp(top = dp(6), bottom = dp(6)))
+        val intervals = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (minutes in listOf(0, 5, 10)) {
+            val selected = interval == minutes
+            val label = if (minutes == 0) getString(R.string.update_off)
+                else getString(R.string.persistent_alert_every, Fmt.number(this, minutes))
+            intervals.addView(SahlUi.chip(this, label, 0, p, selected, p.gold.takeIf { selected && minutes > 0 }) {
+                task?.let { saveReminderSettings(it.copy(constantAlertIntervalMin = minutes)) }
+            }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(6)))
+        }
+        reminderCard.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(intervals)
+        }, SahlUi.lp(bottom = dp(6)))
+        if (!current.isCompleted && current.trashedAt == 0L) {
+            reminderCard.addView(SahlUi.toggleRow(this, p, getString(R.string.pin_to_status_bar), R.drawable.ic_pin,
+                current.isPinnedNotification) {
+                val latest = task ?: return@toggleRow
+                val pin = !latest.isPinnedNotification
+                task = latest.copy(isPinnedNotification = pin)
+                repo.setTaskPinned(latest.id, pin)
+                renderReminders()
+                if (pin) NotificationHelper.requestPermission(this, NotificationHelper.PERMISSION_REQUEST)
+            })
+            if (choices.isNotEmpty() || current.isPinnedNotification) {
+                reminderCard.addView(SahlUi.chip(this, getString(R.string.snooze_15), R.drawable.ic_time, p) {
+                    repo.snoozeTask(current.id, 15) {
+                        if (!isDestroyed) Toast.makeText(this, R.string.task_snoozed, Toast.LENGTH_SHORT).show()
+                    }
+                }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT))
+            }
+        }
+        SahlUi.applyFont(reminderCard)
+    }
+
+    private fun reminderLabel(minutes: Int): String = when (minutes) {
+        0 -> getString(R.string.reminder_at_due)
+        60 -> getString(R.string.reminder_hour_before)
+        1440 -> getString(R.string.reminder_day_before)
+        else -> getString(R.string.reminder_minutes, Fmt.number(this, minutes))
+    }
+
+    private fun saveReminderSettings(updated: Task) {
+        task = updated
+        dirty = true
+        flushTask()
+        renderReminders()
+        renderMetaChips()
+    }
+
+    private fun pickReminder() {
+        val current = task ?: return
+        val choices = current.reminderChoices()
+        val presets = listOf(0, 15, 60, 1440).map { offset ->
+            val reminder = TaskReminder.BeforeDue(offset)
+            SahlUi.Option(reminderLabel(offset), R.drawable.ic_time, reminder in choices) { addReminder(reminder) }
+        }
+        SahlUi.optionsSheet(this, getString(R.string.add_task_reminder), presets + SahlUi.Option(
+            getString(R.string.reminder_custom_time), R.drawable.ic_calendar,
+        ) { pickExactReminder() })
+    }
+
+    private fun addReminder(reminder: TaskReminder) {
+        val current = task ?: return
+        val choices = current.reminderChoices()
+        if (reminder in choices || choices.size >= MAX_TASK_REMINDERS) return
+        val updated = current.withReminderChoices(choices + reminder)
+        saveReminderSettings(if (reminder is TaskReminder.BeforeDue) updated.copy(
+            dueDateEpochDay = current.dueDateEpochDay ?: Fmt.today(),
+            dueTimeMin = current.dueTimeMin ?: (9 * 60).takeIf { current.prayerAnchor.isEmpty() },
+        ) else updated)
+        NotificationHelper.requestPermission(this, NotificationHelper.PERMISSION_REQUEST)
+    }
+
+    private fun pickExactReminder() {
+        val current = task ?: return
+        val today = LocalDate.now()
+        val base = LocalDate.ofEpochDay(current.dueDateEpochDay ?: today.toEpochDay()).coerceAtLeast(today)
+        val minutes = current.dueTimeMin ?: 9 * 60
+        DatePickerDialog(this, { _, y, m, d ->
+            val date = LocalDate.of(y, m + 1, d)
+            TimePickerDialog(this, { _, hour, minute ->
+                val at = date.atTime(hour, minute).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                if (at > System.currentTimeMillis()) addReminder(TaskReminder.Exact(at))
+                else Toast.makeText(this, R.string.reminder_in_past, Toast.LENGTH_SHORT).show()
+            }, minutes / 60, minutes % 60, DateFormat.is24HourFormat(this)).show()
+        }, base.year, base.monthValue - 1, base.dayOfMonth).show()
     }
 
     private fun renderPriorityPills() {

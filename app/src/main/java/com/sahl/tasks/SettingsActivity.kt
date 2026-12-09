@@ -1,10 +1,12 @@
 package com.sahl.tasks
 
 import android.app.Activity
+import android.app.TimePickerDialog
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.text.format.DateFormat
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -12,6 +14,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 
 /**
  * Settings screen: Language (System/EN/AR), Theme (System/Light/Dark), Folder Sync (pick folder,
@@ -25,6 +28,7 @@ class SettingsActivity : SahlActivity() {
         private const val REQ_EXPORT_BACKUP = 103
         private const val REQ_IMPORT_BACKUP = 104
         private const val REQ_TICKTICK_HABITS = 105
+        private const val REQ_BRIEFING_PREVIEW = 213
     }
 
     private lateinit var updates: AppUpdates
@@ -82,6 +86,8 @@ class SettingsActivity : SahlActivity() {
             pickTheme()
         })
         body.addView(appearCard, SahlUi.lp(bottom = dp(16)))
+
+        body.addView(briefingCard(), SahlUi.lp(bottom = dp(16)))
 
         // ---- Folder Sync ----
         body.addView(sectionHeader(R.string.section_sync))
@@ -170,10 +176,44 @@ class SettingsActivity : SahlActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == TasksToolsHub.NOTIFICATION_REQUEST) {
+        if (requestCode == REQ_BRIEFING_PREVIEW) previewBriefing()
+        if (requestCode == TasksToolsHub.NOTIFICATION_REQUEST || requestCode == NotificationHelper.PERMISSION_REQUEST) {
             toolsHub.refresh()
             TaskScheduler.requestRefresh(this)
         }
+    }
+
+    private fun briefingCard(): LinearLayout {
+        val card = SahlUi.card(this, p, padDp = 8)
+        fun render() {
+            val enabled = MorningBriefingScheduler.enabled(this)
+            val time = MorningBriefingScheduler.time(this)
+            card.removeAllViews()
+            card.addView(SahlUi.toggleRow(this, p, getString(R.string.briefing_title), R.drawable.ic_sun, enabled) {
+                MorningBriefingScheduler.setEnabled(this, !enabled)
+                if (!enabled) NotificationHelper.requestPermission(this, NotificationHelper.PERMISSION_REQUEST)
+                render()
+            })
+            card.addView(SahlUi.sheetRow(this, p, getString(R.string.briefing_time), R.drawable.ic_time,
+                trailing = Fmt.time(this, time)) {
+                TimePickerDialog(this, { _, h, m ->
+                    MorningBriefingScheduler.setTime(this, h * 60 + m)
+                    render()
+                }, time / 60, time % 60, DateFormat.is24HourFormat(this)).show()
+            })
+            card.addView(SahlUi.chip(this, getString(R.string.briefing_preview), 0, p, selected = true) {
+                if (!NotificationHelper.requestPermission(this, REQ_BRIEFING_PREVIEW)) previewBriefing()
+            }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, top = dp(4), bottom = dp(4), start = dp(10)))
+            SahlUi.applyFont(card)
+        }
+        render()
+        return card
+    }
+
+    private fun previewBriefing() {
+        repo.io({ MorningBriefingScheduler.preview(repo.app, it) }, { posted ->
+            if (!posted && !isDestroyed) Toast.makeText(this, R.string.briefing_preview_unavailable, Toast.LENGTH_SHORT).show()
+        })
     }
 
     private fun sectionHeader(res: Int) = SahlUi.label(this, getString(res), p, 13.5f, bold = true, color = p.green).apply {

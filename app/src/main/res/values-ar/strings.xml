@@ -285,4 +285,26 @@
     <string name="hd_sky">أزرق سماوي</string>
     <string name="hd_plum">أرجواني</string>
     <string name="hd_custom_color">اللون المخصص الحالي</string>
+    <string name="reminders_title">التذكيرات</string>
+    <string name="add_task_reminder">إضافة تذكير</string>
+    <string name="remove_task_reminder">إزالة تذكير: %1$s</string>
+    <string name="reminder_hour_before">قبل ساعة</string>
+    <string name="reminder_day_before">قبل يوم</string>
+    <string name="reminder_custom_time">وقت مخصص</string>
+    <string name="reminder_in_past">اختر وقتًا في المستقبل</string>
+    <string name="persistent_alert">تنبيه متكرر</string>
+    <string name="persistent_alert_every">كل %1$s د</string>
+    <string name="pin_to_status_bar">تثبيت في شريط الحالة</string>
+    <string name="pin_channel">المهام المثبتة</string>
+    <string name="pin_due_time">%1$s، %2$s</string>
+    <string name="notification_done">تم</string>
+    <string name="notification_unpin">إلغاء التثبيت</string>
+    <string name="task_snoozed">تم تأجيل التذكير لمدة ١٥ دقيقة</string>
+    <string name="briefing_title">الموجز الصباحي اليومي</string>
+    <string name="briefing_time">وقت الموجز</string>
+    <string name="briefing_preview">معاينة الآن</string>
+    <string name="briefing_preview_unavailable">فعّل إشعارات الموجز لعرض المعاينة</string>
+    <string name="briefing_tasks_count">مهام اليوم: %1$s</string>
+    <string name="briefing_overdue_count">المهام المتأخرة: %1$s</string>
+    <string name="briefing_habits_count">العادات المتبقية اليوم: %1$s</string>
 </resources>

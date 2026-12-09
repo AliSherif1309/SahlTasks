@@ -183,6 +183,7 @@ object RecurrenceEngine {
             id = id, dueDateEpochDay = due.nextDueEpochDay, dueTimeMin = due.nextDueTimeMin,
             recurrenceRule = advanceCount(rule), isCompleted = false, completedAt = 0, createdAt = stamp,
             updatedAt = stamp, deletedAt = 0, trashedAt = 0,
+            extraReminders = task.extraReminders.filterIsInstance<TaskReminder.BeforeDue>(), isPinnedNotification = false,
         )
         val reset = items.filter { it.deletedAt == 0L }.map {
             it.copy(id = derivedId(id, it.id), taskId = id, isDone = false, updatedAt = stamp)

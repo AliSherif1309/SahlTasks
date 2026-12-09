@@ -25,6 +25,16 @@ object HabitEngine {
         val value = values[date.toEpochDay()] ?: 0
         return when { done(h, value) -> HabitDayStatus.DONE; value > 0 -> HabitDayStatus.PARTIAL; else -> HabitDayStatus.MISSED }
     }
+    internal fun remainsToday(h: Habit, logs: List<HabitLog>, today: LocalDate): Boolean {
+        if (h.isArchived || h.deletedAt != 0L || !scheduled(h, today)) return false
+        val day = today.toEpochDay()
+        val logged = values(logs, h.id)
+        if (done(h, logged[day] ?: 0)) return false
+        if (h.frequencyType != HabitFrequency.WEEKLY_TARGET) return true
+        val completed = (week(today).toEpochDay()..day).count { done(h, logged[it] ?: 0) }
+        return completed < h.weeklyTarget.coerceAtLeast(1)
+    }
+
     fun calendar(h: Habit, logs: List<HabitLog>, year: Int, month: Int, today: LocalDate): List<List<HabitCalendarDay?>> {
         val ym = YearMonth.of(year, month); val first = ym.atDay(1); val v = values(logs, h.id)
         val cells = MutableList<HabitCalendarDay?>(first.dayOfWeek.value - 1) { null }

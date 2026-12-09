@@ -441,6 +441,29 @@ object SahlUi {
         setOnClickListener { onClick() }
     }
 
+    fun toggleRow(ctx: Context, p: Palette, text: String, iconRes: Int, checked: Boolean, onClick: () -> Unit): LinearLayout =
+        sheetRow(ctx, p, text, iconRes, onClick = onClick).apply {
+            val thumb = dp(ctx, 16)
+            val track = FrameLayout(ctx).apply {
+                background = shape(if (checked) p.green else p.surfaceAlt, dp(ctx, 12), dp(ctx, 1), if (checked) p.green else p.ring)
+                addView(View(ctx).apply {
+                    background = oval(if (checked) Color.WHITE else p.muted)
+                }, FrameLayout.LayoutParams(thumb, thumb, Gravity.CENTER_VERTICAL or (if (checked) Gravity.END else Gravity.START))
+                    .apply { marginStart = dp(ctx, 4); marginEnd = dp(ctx, 4) })
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            addView(track, lp(dp(ctx, 42), dp(ctx, 24), start = dp(ctx, 10)))
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = "android.widget.Switch"
+                    info.text = text
+                    info.isCheckable = true
+                    info.isChecked = checked
+                }
+            }
+        }
+
     /** Single-choice option sheet (language, theme, sort, priority, …). */
     fun optionsSheet(activity: Activity, title: String, options: List<Option>): Dialog {
         val p = palette(activity)

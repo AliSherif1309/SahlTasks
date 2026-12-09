@@ -48,6 +48,33 @@ object FolderSyncEngine {
         put("updatedAt", l.updatedAt); put("deletedAt", l.deletedAt)
     }
 
+    internal fun remindersJson(task: Task) = JSONArray().apply {
+        task.reminderChoices().filter { it != TaskReminder.BeforeDue(task.reminderOffsetMin) }.forEach { reminder ->
+            put(JSONObject().apply {
+                when (reminder) {
+                    is TaskReminder.BeforeDue -> put("minutesBeforeDue", reminder.minutes)
+                    is TaskReminder.Exact -> put("at", reminder.at)
+                }
+            })
+        }
+    }
+
+    internal fun readReminders(array: JSONArray?): List<TaskReminder> {
+        if (array == null) return emptyList()
+        val reminders = linkedSetOf<TaskReminder>()
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            val at = item.optLong("at", -1)
+            val offset = item.optInt("minutesBeforeDue", -1)
+            when {
+                at > 0 -> reminders.add(TaskReminder.Exact(at))
+                offset >= 0 -> reminders.add(TaskReminder.BeforeDue(offset))
+            }
+            if (reminders.size == MAX_TASK_REMINDERS) break
+        }
+        return reminders.toList()
+    }
+
     fun taskJson(t: Task) = JSONObject().apply {
         put("id", t.id); put("listId", t.listId ?: JSONObject.NULL); put("title", t.title); put("notes", t.notes)
         put("dueDateEpochDay", t.dueDateEpochDay ?: JSONObject.NULL); put("dueTimeMin", t.dueTimeMin ?: JSONObject.NULL)
@@ -57,6 +84,9 @@ object FolderSyncEngine {
         put("reminderOffsetMin", t.reminderOffsetMin)
         put("recurrenceRule", t.recurrenceRule)
         put("prayerAnchor", t.prayerAnchor)
+        put("extraReminders", remindersJson(t))
+        put("isPinnedNotification", t.isPinnedNotification)
+        put("constantAlertIntervalMin", t.constantAlertIntervalMin.validAlertInterval())
     }
 
     fun itemJson(i: ChecklistItem) = JSONObject().apply {
@@ -95,7 +125,7 @@ object FolderSyncEngine {
                 )
             }
             val tasks = o.getJSONArray("tasks").objects().map { j ->
-                Task(
+                val task = Task(
                     id = j.reqId(), listId = j.optNullableString("listId"), title = j.getString("title"),
                     notes = j.optString("notes", ""), dueDateEpochDay = j.optNullableLong("dueDateEpochDay"),
                     dueTimeMin = j.optNullableLong("dueTimeMin")?.toInt()?.takeIf { it in 0..1439 },
@@ -103,10 +133,14 @@ object FolderSyncEngine {
                     completedAt = j.optLong("completedAt"), sortOrder = j.optLong("sortOrder"), tagsCsv = j.optString("tagsCsv", ""),
                     createdAt = j.optLong("createdAt"), updatedAt = j.getLong("updatedAt"), deletedAt = j.optLong("deletedAt"),
                     trashedAt = j.optLong("trashedAt"),
-                    reminderOffsetMin = j.optInt("reminderOffsetMin", -1).takeIf { it in setOf(-1, 0, 10, 30, 60) } ?: -1,
+                    reminderOffsetMin = j.optInt("reminderOffsetMin", -1).coerceAtLeast(-1),
                     recurrenceRule = j.optNullableString("recurrenceRule").orEmpty(),
                     prayerAnchor = j.optNullableString("prayerAnchor").orEmpty(),
+                    extraReminders = readReminders(j.optJSONArray("extraReminders")),
+                    isPinnedNotification = j.optBoolean("isPinnedNotification"),
+                    constantAlertIntervalMin = j.optInt("constantAlertIntervalMin").validAlertInterval(),
                 )
+                task.copy(extraReminders = task.reminderChoices().filter { it != TaskReminder.BeforeDue(task.reminderOffsetMin) })
             }
             val items = o.getJSONArray("checklistItems").objects().map { j ->
                 ChecklistItem(

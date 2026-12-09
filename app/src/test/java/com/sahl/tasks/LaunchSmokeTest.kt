@@ -344,6 +344,23 @@ class LaunchSmokeTest {
     }
 
     @Test @Config(sdk = [34])
+    fun morningBriefingOpensTodayFromHabits() {
+        val app = RuntimeEnvironment.getApplication()
+        val ctrl = Robolectric.buildActivity(MainActivity::class.java).setup()
+        drainRepository()
+        val activity = ctrl.get()
+        val root = activity.window.decorView
+        clickLabel(root, activity.getString(R.string.habit_tab))
+        drainRepository()
+        val habits = descendants(root).filterIsInstance<HabitsView>().single()
+        assertEquals(View.VISIBLE, habits.visibility)
+        ctrl.newIntent(Intent(app, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_TODAY))
+        assertEquals(View.GONE, habits.visibility)
+        assertEquals(SmartView.TODAY.name, Bundle().also { ctrl.saveInstanceState(it) }.getString("view"))
+        ctrl.pause().stop().destroy()
+    }
+
+    @Test @Config(sdk = [34])
     fun opensTaskReminderAndRecurrencePickers() {
         val app = RuntimeEnvironment.getApplication()
         val id = Ids.uuid()
@@ -352,7 +369,7 @@ class LaunchSmokeTest {
         val ctrl = Robolectric.buildActivity(TaskDetailActivity::class.java, intent).setup()
         drainRepository()
         val activity = ctrl.get()
-        for ((chip, item) in listOf(R.string.reminder to R.string.reminder_at_due, R.string.recurrence to R.string.repeat_hijri_monthly)) {
+        for ((chip, item) in listOf(R.string.add_task_reminder to R.string.reminder_at_due, R.string.recurrence to R.string.repeat_hijri_monthly)) {
             clickLabel(activity.window.decorView, activity.getString(chip))
             val dialog = ShadowDialog.getLatestDialog()
             assertTrue(dialog.isShowing)
