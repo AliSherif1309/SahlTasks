@@ -220,29 +220,50 @@ object TaskScheduler {
     internal const val HABIT_REQUEST_CODE = 1
     private const val HABIT_PREFS = "habit_alarm_ids"
 
-    internal fun nextHabitAt(habit: Habit, now: Long, zone: ZoneId, completedToday: Boolean,
-                             prayers: List<AdhanUnionBridge.Prayer>): Long? {
-        if (habit.isArchived || habit.deletedAt != 0L || (habit.reminderTimeMin == null && habit.prayerAnchor.isEmpty())) return null
+    private const val HABIT_PRAYER_SLOT = MAX_HABIT_REMINDERS
+
+    internal fun nextHabitAlarms(habit: Habit, now: Long, zone: ZoneId, completedToday: Boolean,
+                                 prayers: List<AdhanUnionBridge.Prayer>): Map<Int, Long> {
+        if (habit.isArchived || habit.deletedAt != 0L) return emptyMap()
+        val times = habit.reminderTimes()
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val weekdays = habit.weekdaysCsv.split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
+        val alarms = mutableMapOf<Int, Long>()
+        val prayer = habit.prayerAnchor.takeIf { it.isNotEmpty() }?.let {
+            // Habit chips historically stored bare lowercase names.
+            "${it.substringBefore(':').uppercase()}:${it.substringAfter(':', "0")}"
+        }
+        val slotCount = times.size + if (prayer != null) 1 else 0
         for (offset in 0..7) {
+            if (alarms.size == slotCount) break
             val date = today.plusDays(offset.toLong())
             if (offset == 0 && completedToday) continue
             if (habit.frequencyType == HabitFrequency.WEEKDAYS && date.dayOfWeek.value !in weekdays) continue
-            val fixed = habit.reminderTimeMin?.takeIf { it in 0..1439 }?.let {
-                date.atStartOfDay().plusMinutes(it.toLong()).atZone(zone).toInstant().toEpochMilli()
+            val fixed = times.map { date.atStartOfDay().plusMinutes(it.toLong()).atZone(zone).toInstant().toEpochMilli() }
+            fixed.forEachIndexed { slot, at ->
+                if (at > now) alarms.putIfAbsent(slot, at)
             }
-            val at = if (habit.prayerAnchor.isNotEmpty())
-                AdhanUnionBridge.resolve(habit.prayerAnchor, date.toEpochDay(), prayers, zone) ?: fixed
-            else fixed
-            if (at != null && at > now) return at
+            if (prayer != null && HABIT_PRAYER_SLOT !in alarms) {
+                val at = AdhanUnionBridge.resolve(prayer, date.toEpochDay(), prayers, zone)
+                if (at != null && at > now && at !in fixed) alarms[HABIT_PRAYER_SLOT] = at
+            }
         }
-        return null
+        return alarms
     }
 
     private fun habitBroadcast(context: Context, action: String, id: String): PendingIntent =
         PendingIntent.getBroadcast(context, HABIT_REQUEST_CODE, Intent(context, TaskReminderReceiver::class.java)
             .setAction(action).setData(habitUri(id)), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    // The full ID and slot also live in the URI so hash collisions cannot alias Android intents.
+    internal fun habitRequestCode(id: String, slot: Int): Int = id.hashCode() * 8 + slot
+
+    private fun habitAlarm(context: Context, id: String, slot: Int, flags: Int): PendingIntent? {
+        val uri = habitUri(id).buildUpon().appendQueryParameter("slot", slot.toString()).build()
+        val intent = Intent(context, TaskReminderReceiver::class.java)
+            .setAction(TaskReminderReceiver.HABIT_REMINDER).setData(uri)
+        return PendingIntent.getBroadcast(context, habitRequestCode(id, slot), intent, PendingIntent.FLAG_IMMUTABLE or flags)
+    }
 
     internal fun habitUri(id: String): Uri = Uri.Builder().scheme("sahltasks").authority("habit").appendPath(id).build()
 
@@ -258,19 +279,39 @@ object TaskScheduler {
         val prayers = if (habits.any { it.prayerAnchor.isNotEmpty() }) AdhanUnionBridge.query(context) else emptyList()
         val day = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toEpochDay()
         val logs = db.habitLogs(from = day, to = day).associateBy { it.habitId }
+        val previous = prefs.getStringSet("ids", emptySet()).orEmpty()
         val armed = mutableSetOf<String>()
+        fun cancel(alarm: PendingIntent?) {
+            if (alarm == null) return
+            manager.cancel(alarm)
+            alarm.cancel()
+        }
+        for (id in previous) {
+            val legacy = Intent(context, TaskReminderReceiver::class.java)
+                .setAction(TaskReminderReceiver.HABIT_REMINDER).setData(habitUri(id))
+            cancel(PendingIntent.getBroadcast(context, HABIT_REQUEST_CODE, legacy,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE))
+        }
         for (habit in habits) {
             val target = if (habit.goalType == HabitGoal.CHECK) 1 else habit.targetCount.coerceAtLeast(1)
-            val at = nextHabitAt(habit, now, zone, (logs[habit.id]?.value ?: 0) >= target, prayers) ?: continue
-            val alarm = habitBroadcast(context, TaskReminderReceiver.HABIT_REMINDER, habit.id)
-            if (canUseExact(manager)) {
-                try { manager.setAlarmClock(AlarmManager.AlarmClockInfo(at, habitDetail(context, habit.id)), alarm) }
-                catch (_: SecurityException) { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm) }
-            } else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm)
-            armed.add(habit.id)
+            val alarms = nextHabitAlarms(habit, now, zone, (logs[habit.id]?.value ?: 0) >= target, prayers)
+            for ((slot, at) in alarms) {
+                val alarm = requireNotNull(habitAlarm(context, habit.id, slot, PendingIntent.FLAG_UPDATE_CURRENT))
+                if (canUseExact(manager)) {
+                    try { manager.setAlarmClock(AlarmManager.AlarmClockInfo(at, habitDetail(context, habit.id)), alarm) }
+                    catch (_: SecurityException) { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm) }
+                } else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm)
+            }
+            if (habit.id in previous) {
+                for (slot in 0..HABIT_PRAYER_SLOT) {
+                    if (slot !in alarms) cancel(habitAlarm(context, habit.id, slot, PendingIntent.FLAG_NO_CREATE))
+                }
+            }
+            if (alarms.isNotEmpty()) armed.add(habit.id)
         }
-        (prefs.getStringSet("ids", emptySet()) ?: emptySet()).filter { it !in armed }.forEach {
-            manager.cancel(habitBroadcast(context, TaskReminderReceiver.HABIT_REMINDER, it))
+        val activeIds = habits.mapTo(mutableSetOf()) { it.id }
+        for (id in previous - activeIds) {
+            for (slot in 0..HABIT_PRAYER_SLOT) cancel(habitAlarm(context, id, slot, PendingIntent.FLAG_NO_CREATE))
         }
         prefs.edit().putStringSet("ids", armed).apply()
     }

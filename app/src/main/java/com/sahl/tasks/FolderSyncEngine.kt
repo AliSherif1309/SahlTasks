@@ -95,11 +95,19 @@ object FolderSyncEngine {
         put("sortOrder", i.sortOrder); put("updatedAt", i.updatedAt); put("deletedAt", i.deletedAt)
     }
 
+    internal fun readHabitReminderTimes(array: JSONArray?): List<Int> =
+        if (array == null) emptyList() else (0 until array.length()).mapNotNull {
+            array.optInt(it, -1).takeIf { minutes -> minutes in 0..1439 }
+        }
+
     fun habitJson(h: Habit) = JSONObject().apply {
         put("id", h.id); put("name", h.name); put("notes", h.notes); put("frequencyType", h.frequencyType.name)
         put("weekdaysCsv", h.weekdaysCsv); put("weeklyTarget", h.weeklyTarget); put("goalType", h.goalType.name)
         put("targetCount", h.targetCount); put("unitLabel", h.unitLabel); put("colorHex", h.colorHex)
-        put("reminderTimeMin", h.reminderTimeMin ?: JSONObject.NULL); put("prayerAnchor", h.prayerAnchor)
+        val reminders = h.reminderTimes()
+        put("reminderTimeMin", reminders.firstOrNull() ?: JSONObject.NULL)
+        put("extraReminderTimes", JSONArray(reminders.drop(1)))
+        put("prayerAnchor", h.prayerAnchor)
         put("isArchived", h.isArchived); put("sortOrder", h.sortOrder); put("createdAt", h.createdAt)
         put("updatedAt", h.updatedAt); put("deletedAt", h.deletedAt)
     }
@@ -154,8 +162,9 @@ object FolderSyncEngine {
                 Habit(j.reqId(), j.getString("name"), j.optString("notes", ""), HabitFrequency.valueOf(j.getString("frequencyType")),
                     j.optString("weekdaysCsv", ""), j.optInt("weeklyTarget", 1), HabitGoal.valueOf(j.getString("goalType")),
                     j.optInt("targetCount", 1), j.optString("unitLabel", ""), j.optString("colorHex", DEFAULT_LIST_COLOR),
-                    j.optNullableLong("reminderTimeMin")?.toInt(), j.optString("prayerAnchor", ""), j.optBoolean("isArchived"),
-                    j.optLong("sortOrder"), j.optLong("createdAt"), j.getLong("updatedAt"), j.optLong("deletedAt"))
+                    j.optInt("reminderTimeMin", -1).takeIf { it in 0..1439 }, j.optString("prayerAnchor", ""), j.optBoolean("isArchived"),
+                    j.optLong("sortOrder"), j.optLong("createdAt"), j.getLong("updatedAt"), j.optLong("deletedAt"),
+                    readHabitReminderTimes(j.optJSONArray("extraReminderTimes"))).let { it.withReminderTimes(it.reminderTimes()) }
             }
             val logs = (o.optJSONArray("habitLogs") ?: JSONArray()).objects().map { j ->
                 HabitLog(j.getString("habitId"), j.getLong("epochDay"), j.getInt("value"), j.optString("note", ""),

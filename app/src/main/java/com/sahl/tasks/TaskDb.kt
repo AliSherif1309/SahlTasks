@@ -26,7 +26,7 @@ class TaskDb(
 ) : SQLiteOpenHelper(context, NAME, null, VERSION) {
     companion object {
         const val NAME = "sahl_tasks.db"
-        const val VERSION = 6
+        const val VERSION = 7
         private val PHASE_TWO_COLUMNS = listOf(
             "reminder_offset_min INTEGER NOT NULL DEFAULT -1",
             "recurrence_rule TEXT NOT NULL DEFAULT ''",
@@ -82,6 +82,7 @@ class TaskDb(
         )
         addPhaseTwoColumns(db)
         createHabitTables(db)
+        addHabitReminderColumn(db)
         addNotificationColumns(db)
         addOrganizationSchema(db)
         db.execSQL("CREATE INDEX idx_tasks_list ON tasks(list_id, deleted_at)")
@@ -94,6 +95,7 @@ class TaskDb(
         if (oldVersion < 4) createHabitTables(db)
         if (oldVersion < 5) addNotificationColumns(db)
         if (oldVersion < 6) addOrganizationSchema(db)
+        if (oldVersion < 7) addHabitReminderColumn(db)
     }
 
     private fun addOrganizationSchema(db: SQLiteDatabase) {
@@ -112,11 +114,13 @@ class TaskDb(
         "constant_alert_interval_min INTEGER NOT NULL DEFAULT 0",
     ))
 
-    private fun addTaskColumns(db: SQLiteDatabase, columns: List<String>) {
-        val existing = db.rawQuery("PRAGMA table_info(tasks)", null).use { cursor ->
+    private fun addTaskColumns(db: SQLiteDatabase, columns: List<String>) = addMissingColumns(db, "tasks", columns)
+
+    private fun addMissingColumns(db: SQLiteDatabase, table: String, columns: List<String>) {
+        val existing = db.rawQuery("PRAGMA table_info($table)", null).use { cursor ->
             buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
         }
-        columns.filter { it.substringBefore(' ') !in existing }.forEach { db.execSQL("ALTER TABLE tasks ADD COLUMN $it") }
+        columns.filter { it.substringBefore(' ') !in existing }.forEach { db.execSQL("ALTER TABLE $table ADD COLUMN $it") }
     }
 
     private fun createHabitTables(db: SQLiteDatabase) {
@@ -130,6 +134,9 @@ class TaskDb(
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_habits_archived ON habits(deleted_at, is_archived, sort_order)")
         db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_habit_logs_day ON habit_logs(habit_id, epoch_day)")
     }
+
+    private fun addHabitReminderColumn(db: SQLiteDatabase) = addMissingColumns(db, "habits",
+        listOf("extra_reminder_times_json TEXT NOT NULL DEFAULT '[]'"))
 
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
@@ -242,13 +249,19 @@ class TaskDb(
     private fun Cursor.toHabit() = Habit(str("id"), str("name"), str("notes"), HabitFrequency.valueOf(str("frequency_type")),
         str("weekdays_csv"), long("weekly_target").toInt(), HabitGoal.valueOf(str("goal_type")), long("target_count").toInt(),
         str("unit_label"), str("color_hex"), longOrNull("reminder_time_min")?.toInt(), str("prayer_anchor"),
-        long("is_archived") != 0L, long("sort_order"), long("created_at"), long("updated_at"), long("deleted_at"))
+        long("is_archived") != 0L, long("sort_order"), long("created_at"), long("updated_at"), long("deleted_at"),
+        FolderSyncEngine.readHabitReminderTimes(JSONArray(str("extra_reminder_times_json")))).let {
+        it.withReminderTimes(it.reminderTimes())
+    }
     private fun Cursor.toHabitLog() = HabitLog(str("habit_id"), long("epoch_day"), long("value").toInt(), str("note"), long("updated_at"), long("deleted_at"))
     private fun values(h: Habit) = ContentValues().apply {
         put("id", h.id); put("name", h.name); put("notes", h.notes); put("frequency_type", h.frequencyType.name)
         put("weekdays_csv", h.weekdaysCsv); put("weekly_target", h.weeklyTarget); put("goal_type", h.goalType.name)
         put("target_count", h.targetCount); put("unit_label", h.unitLabel); put("color_hex", h.colorHex)
-        put("reminder_time_min", h.reminderTimeMin); put("prayer_anchor", h.prayerAnchor); put("is_archived", if (h.isArchived) 1 else 0)
+        val reminders = h.reminderTimes()
+        put("reminder_time_min", reminders.firstOrNull())
+        put("extra_reminder_times_json", JSONArray(reminders.drop(1)).toString())
+        put("prayer_anchor", h.prayerAnchor); put("is_archived", if (h.isArchived) 1 else 0)
         put("sort_order", h.sortOrder); put("created_at", h.createdAt); put("updated_at", h.updatedAt); put("deleted_at", h.deletedAt)
     }
     private fun values(l: HabitLog) = ContentValues().apply {

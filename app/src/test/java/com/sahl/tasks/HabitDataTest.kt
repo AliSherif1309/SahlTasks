@@ -24,6 +24,7 @@ class HabitDataTest {
             assertEquals("Task", db.task("t")?.title)
             assertEquals("Item", db.checklist("t").single().text)
             val habit = Habit("h", "Water", goalType = HabitGoal.COUNT, targetCount = 4, updatedAt = 2)
+                .withReminderTimes(listOf(480, 720, 1200))
             val log = HabitLog("h", 20000, 3, "note", 3)
             db.applyAll(emptyList(), emptyList(), emptyList(), listOf(habit), listOf(log))
             assertEquals(habit, db.habits().single())

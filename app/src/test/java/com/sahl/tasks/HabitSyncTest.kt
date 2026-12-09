@@ -1,9 +1,23 @@
 package com.sahl.tasks
 
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class HabitSyncTest {
+    @Test fun backupRoundTripsRemindersAndAcceptsLegacySingleTime() {
+        val habit = Habit("h", "Read", prayerAnchor = "fajr", updatedAt = 1)
+            .withReminderTimes(listOf(1200, 480, 900, 720, 600))
+        val snapshot = Snapshot("local", 1, emptyList(), emptyList(), emptyList(), habits = listOf(habit))
+        val backup = TasksBackup.export(snapshot)
+        assertEquals(snapshot, TasksBackup.parse(backup))
+        val legacy = JSONObject(backup)
+        val record = legacy.getJSONArray("habits").getJSONObject(0)
+        assertEquals(480, record.getInt("reminderTimeMin"))
+        record.remove("extraReminderTimes")
+        assertEquals(habit.copy(extraReminderTimes = emptyList()), TasksBackup.parse(legacy.toString()).habits.single())
+    }
+
     @Test fun mergeTombstonesAndBackups() {
         val h = Habit("h", "Read", updatedAt = 1)
         val log = HabitLog("h", 10, 1, updatedAt = 1)
