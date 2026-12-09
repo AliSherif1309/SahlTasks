@@ -7,6 +7,8 @@ import android.util.Log
 
 class TaskReminderReceiver : BroadcastReceiver() {
     companion object {
+        const val HABIT_REMINDER = "com.sahl.tasks.HABIT_REMINDER"
+        const val HABIT_DONE = "com.sahl.tasks.HABIT_DONE"
         const val REMINDER = "com.sahl.tasks.REMINDER"
         const val BOUNDARY = "com.sahl.tasks.DATE_BOUNDARY"
         const val COMPLETE = "com.sahl.tasks.COMPLETE"
@@ -23,7 +25,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         val id = intent.data?.lastPathSegment
         when (action) {
-            COMPLETE, SNOOZE_15, SNOOZE_60 -> if (id == null) return
+            COMPLETE, SNOOZE_15, SNOOZE_60, HABIT_REMINDER, HABIT_DONE -> if (id == null) return
             REMINDER, BOUNDARY -> Unit
             else -> if (action !in reschedule) return
         }
@@ -31,6 +33,18 @@ class TaskReminderReceiver : BroadcastReceiver() {
         val repo = TaskRepo.get(context)
         repo.io({ db ->
             when (action) {
+                HABIT_REMINDER -> TaskScheduler.postHabit(repo.app, db, requireNotNull(id))
+                HABIT_DONE -> {
+                    val habitId = requireNotNull(id)
+                    val habit = db.habits().firstOrNull { it.id == habitId && !it.isArchived }
+                    if (habit != null) {
+                        val day = java.time.LocalDate.now().toEpochDay()
+                        val old = db.habitLogs(habitId, day, day).firstOrNull()
+                        val value = if (habit.goalType == HabitGoal.CHECK) 1 else maxOf(old?.value ?: 0, habit.targetCount.coerceAtLeast(1))
+                        db.upsert(HabitLog(habitId, day, value, old?.note.orEmpty(), repo.stamp()))
+                    }
+                    TaskScheduler.dismissHabit(repo.app, habitId)
+                }
                 COMPLETE -> {
                     val taskId = requireNotNull(id)
                     db.setCompleted(taskId, true, System.currentTimeMillis(), repo.stamp())
@@ -41,7 +55,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
             repo.refreshSurfaces(db, action == REMINDER)
         }, {
             try {
-                if (action == COMPLETE) FolderSyncManager.get(repo.app).scheduleExport()
+                if (action == COMPLETE || action == HABIT_DONE) FolderSyncManager.get(repo.app).scheduleExport()
             } finally {
                 result?.finish()
             }

@@ -257,4 +257,8 @@
     <string name="hd_not_scheduled">Not scheduled</string>
     <string name="hd_future">Future</string>
     <string name="hd_count">Count for this day</string>
+    <string name="habit_reminder_channel">Habit reminders</string>
+    <string name="habit_reminder_body">It is time for your habit</string>
+    <string name="habit_reminder_count">Target: %1$d</string>
+    <string name="habit_log_done">Log Done</string>
 </resources>

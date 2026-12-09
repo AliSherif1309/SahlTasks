@@ -257,4 +257,8 @@
     <string name="hd_not_scheduled">غير مجدول</string>
     <string name="hd_future">مستقبلي</string>
     <string name="hd_count">العدد لهذا اليوم</string>
+    <string name="habit_reminder_channel">تذكيرات العادات</string>
+    <string name="habit_reminder_body">حان وقت عادتك</string>
+    <string name="habit_reminder_count">الهدف: %1$d</string>
+    <string name="habit_log_done">تسجيل الإنجاز</string>
 </resources>
