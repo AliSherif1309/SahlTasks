@@ -25,7 +25,7 @@ class TaskDb(
 ) : SQLiteOpenHelper(context, NAME, null, VERSION) {
     companion object {
         const val NAME = "sahl_tasks.db"
-        const val VERSION = 4
+        const val VERSION = 5
         private val PHASE_TWO_COLUMNS = listOf(
             "reminder_offset_min INTEGER NOT NULL DEFAULT -1",
             "recurrence_rule TEXT NOT NULL DEFAULT ''",
@@ -81,6 +81,7 @@ class TaskDb(
         )
         addPhaseTwoColumns(db)
         createHabitTables(db)
+        addNotificationColumns(db)
         db.execSQL("CREATE INDEX idx_tasks_list ON tasks(list_id, deleted_at)")
         db.execSQL("CREATE INDEX idx_items_task ON checklist_items(task_id, deleted_at)")
     }
@@ -89,6 +90,18 @@ class TaskDb(
         if (oldVersion < 2) addPhaseTwoColumns(db)
         if (oldVersion < 3) checklistRepairStamp = repairCollapsedChecklistItems(db)
         if (oldVersion < 4) createHabitTables(db)
+        if (oldVersion < 5) addNotificationColumns(db)
+    }
+
+    private fun addNotificationColumns(db: SQLiteDatabase) {
+        val existing = db.rawQuery("PRAGMA table_info(tasks)", null).use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
+        }
+        listOf(
+            "extra_reminders_json TEXT NOT NULL DEFAULT '[]'",
+            "is_pinned_notification INTEGER NOT NULL DEFAULT 0",
+            "constant_alert_interval_min INTEGER NOT NULL DEFAULT 0",
+        ).filter { it.substringBefore(' ') !in existing }.forEach { db.execSQL("ALTER TABLE tasks ADD COLUMN $it") }
     }
 
     private fun createHabitTables(db: SQLiteDatabase) {
@@ -178,6 +191,9 @@ class TaskDb(
         updatedAt = long("updated_at"), deletedAt = long("deleted_at"), trashedAt = long("trashed_at"),
         reminderOffsetMin = long("reminder_offset_min").toInt(),
         recurrenceRule = str("recurrence_rule"), prayerAnchor = str("prayer_anchor"),
+        extraReminders = FolderSyncEngine.readReminders(org.json.JSONArray(str("extra_reminders_json"))),
+        isPinnedNotification = long("is_pinned_notification") != 0L,
+        constantAlertIntervalMin = long("constant_alert_interval_min").toInt().validAlertInterval(),
     )
     private fun Cursor.toItem() = ChecklistItem(str("id"), str("task_id"), str("text"), long("is_done") != 0L,
         long("sort_order"), long("updated_at"), long("deleted_at"))
@@ -197,6 +213,9 @@ class TaskDb(
         put("deleted_at", t.deletedAt); put("trashed_at", t.trashedAt)
         put("reminder_offset_min", t.reminderOffsetMin)
         put("recurrence_rule", t.recurrenceRule); put("prayer_anchor", t.prayerAnchor)
+        put("extra_reminders_json", FolderSyncEngine.remindersJson(t).toString())
+        put("is_pinned_notification", if (t.isPinnedNotification) 1 else 0)
+        put("constant_alert_interval_min", t.constantAlertIntervalMin.validAlertInterval())
     }
     private fun values(i: ChecklistItem) = ContentValues().apply {
         put("id", i.id); put("task_id", i.taskId); put("text", i.text); put("is_done", if (i.isDone) 1 else 0)
@@ -262,7 +281,8 @@ class TaskDb(
     fun setCompleted(id: String, completed: Boolean, completedAt: Long, stamp: Long) {
         val current = task(id) ?: return
         if (current.trashedAt != 0L || current.isCompleted == completed) return
-        val newState = current.copy(isCompleted = completed, completedAt = if (completed) completedAt else 0, updatedAt = stamp)
+        val newState = current.copy(isCompleted = completed, completedAt = if (completed) completedAt else 0,
+            isPinnedNotification = false, updatedAt = stamp)
         val existing = task(RecurrenceEngine.successorId(id), includeDeleted = true)
         // An undo tombstones the successor with the same stamp as the reopened parent.
         // Only that specific tombstone may be recreated; ordinary deletions stay deleted.
@@ -426,8 +446,19 @@ class TaskRepo private constructor(val app: Context) {
         if (stored == null) db.upsert(t.copy(updatedAt = stamp()))
         else if (stored.deletedAt == 0L) db.upsert(t.copy(
             isCompleted = stored.isCompleted, completedAt = stored.completedAt,
-            trashedAt = stored.trashedAt, updatedAt = stamp(),
+            trashedAt = stored.trashedAt, isPinnedNotification = stored.isPinnedNotification, updatedAt = stamp(),
         ))
+    }, done)
+
+    fun snoozeTask(id: String, minutes: Int, done: () -> Unit = {}) = io({ db ->
+        TaskScheduler.snooze(app, db, id, minutes)
+        refreshSurfaces(db)
+    }, { done() })
+
+    fun setTaskPinned(id: String, pinned: Boolean, done: () -> Unit = {}) = write({ db ->
+        db.task(id)?.takeIf { !it.isCompleted && it.trashedAt == 0L }?.let {
+            db.upsert(it.copy(isPinnedNotification = pinned, updatedAt = stamp()))
+        }
     }, done)
 
     fun setCompleted(t: Task, completed: Boolean, done: () -> Unit = {}) =

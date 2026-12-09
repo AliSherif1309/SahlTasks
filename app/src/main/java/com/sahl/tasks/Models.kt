@@ -39,9 +39,36 @@ data class Task(
     val reminderOffsetMin: Int = -1,
     val recurrenceRule: String = "",
     val prayerAnchor: String = "",
+    val extraReminders: List<TaskReminder> = emptyList(),
+    val isPinnedNotification: Boolean = false,
+    val constantAlertIntervalMin: Int = 0,
 ) {
     val tags: List<String> get() = Tags.split(tagsCsv)
 }
+
+/** Offsets move with the due date; exact reminders belong to a single occurrence. */
+sealed interface TaskReminder {
+    data class BeforeDue(val minutes: Int) : TaskReminder
+    data class Exact(val at: Long) : TaskReminder
+}
+
+internal const val MAX_TASK_REMINDERS = 5
+
+internal fun Task.reminderChoices(): List<TaskReminder> =
+    (listOfNotNull(reminderOffsetMin.takeIf { it >= 0 }?.let { TaskReminder.BeforeDue(it) }) + extraReminders)
+        .filter { when (it) {
+            is TaskReminder.BeforeDue -> it.minutes >= 0
+            is TaskReminder.Exact -> it.at > 0
+        } }
+        .distinct().take(MAX_TASK_REMINDERS)
+
+internal fun Task.withReminderChoices(choices: List<TaskReminder>): Task {
+    val normalized = copy(reminderOffsetMin = -1, extraReminders = choices).reminderChoices()
+    val primary = normalized.firstOrNull { it is TaskReminder.BeforeDue } as? TaskReminder.BeforeDue
+    return copy(reminderOffsetMin = primary?.minutes ?: -1, extraReminders = normalized.filter { it != primary })
+}
+
+internal fun Int.validAlertInterval(): Int = if (this == 5 || this == 10) this else 0
 
 data class ChecklistItem(
     val id: String,

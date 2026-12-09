@@ -10,6 +10,8 @@ class TaskReminderReceiver : BroadcastReceiver() {
         const val HABIT_REMINDER = "com.sahl.tasks.HABIT_REMINDER"
         const val HABIT_DONE = "com.sahl.tasks.HABIT_DONE"
         const val REMINDER = "com.sahl.tasks.REMINDER"
+        const val BRIEFING = "com.sahl.tasks.BRIEFING"
+        const val UNPIN = "com.sahl.tasks.UNPIN"
         const val BOUNDARY = "com.sahl.tasks.DATE_BOUNDARY"
         const val COMPLETE = "com.sahl.tasks.COMPLETE"
         const val SNOOZE_15 = "com.sahl.tasks.SNOOZE_15"
@@ -25,8 +27,8 @@ class TaskReminderReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         val id = intent.data?.lastPathSegment
         when (action) {
-            COMPLETE, SNOOZE_15, SNOOZE_60, HABIT_REMINDER, HABIT_DONE -> if (id == null) return
-            REMINDER, BOUNDARY -> Unit
+            COMPLETE, UNPIN, SNOOZE_15, SNOOZE_60, HABIT_REMINDER, HABIT_DONE -> if (id == null) return
+            REMINDER, BOUNDARY, BRIEFING -> Unit
             else -> if (action !in reschedule) return
         }
         val result = goAsync()
@@ -45,6 +47,10 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     }
                     TaskScheduler.dismissHabit(repo.app, habitId)
                 }
+                BRIEFING -> MorningBriefingScheduler.onAlarm(repo.app, db)
+                UNPIN -> db.task(requireNotNull(id))?.takeIf { it.isPinnedNotification }?.let {
+                    db.upsert(it.copy(isPinnedNotification = false, updatedAt = repo.stamp()))
+                }
                 COMPLETE -> {
                     val taskId = requireNotNull(id)
                     db.setCompleted(taskId, true, System.currentTimeMillis(), repo.stamp())
@@ -55,7 +61,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
             repo.refreshSurfaces(db, action == REMINDER)
         }, {
             try {
-                if (action == COMPLETE || action == HABIT_DONE) FolderSyncManager.get(repo.app).scheduleExport()
+                if (action == COMPLETE || action == HABIT_DONE || action == UNPIN) FolderSyncManager.get(repo.app).scheduleExport()
             } finally {
                 result?.finish()
             }

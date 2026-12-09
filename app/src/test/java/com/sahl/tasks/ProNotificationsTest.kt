@@ -1,0 +1,130 @@
+package com.sahl.tasks
+
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.content.res.Configuration
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.util.Locale
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29])
+class ProNotificationsTest {
+    @Test fun calculatesDeduplicatesAndCapsReminderTimes() {
+        val due = 200_000_000L
+        val task = Task("task", title = "Reminders", reminderOffsetMin = 0, extraReminders = listOf(
+            TaskReminder.BeforeDue(0), TaskReminder.Exact(due), TaskReminder.BeforeDue(15),
+            TaskReminder.BeforeDue(60), TaskReminder.BeforeDue(1440), TaskReminder.Exact(due + 1),
+        ))
+        assertEquals(5, task.reminderChoices().size)
+        assertEquals(listOf(due - 86_400_000, due - 3_600_000, due - 900_000, due), TaskScheduler.reminderTimes(task, due))
+        assertEquals(listOf(due), TaskScheduler.reminderTimes(task, null))
+        val codes = (0..4).map { TaskScheduler.reminderRequestCode(task.id, it) }
+        assertEquals(5, codes.toSet().size)
+        assertEquals(codes, (0..4).map { TaskScheduler.reminderRequestCode(task.copy(title = "Renamed").id, it) })
+        assertNotEquals(codes.first(), TaskScheduler.reminderRequestCode("other-task", 0))
+    }
+
+    @Test fun repeatsAreBoundedByCountAndElapsedTime() {
+        val start = 1_000L
+        for (minutes in listOf(5, 10)) {
+            val first = requireNotNull(TaskScheduler.FollowUp.start(start, start, minutes))
+            assertEquals(start + minutes * 60_000L, first.at)
+            val followUps = generateSequence(first) { it.next(it.at) }.toList()
+            assertEquals(12, followUps.size)
+            assertTrue(followUps.last().at <= start + 120 * 60_000L)
+            assertNull(first.next(first.until))
+        }
+        assertNull(TaskScheduler.FollowUp.start(start, start, 0))
+    }
+
+    @Test fun completingAndSnoozingCancelActualFollowUpAlarms() {
+        val app = RuntimeEnvironment.getApplication()
+        val now = System.currentTimeMillis()
+        val at = now + 60_000
+        TaskDb(app).use { db ->
+            val completed = Task("complete", title = "Complete", isPinnedNotification = true,
+                constantAlertIntervalMin = 5, extraReminders = listOf(TaskReminder.Exact(at)))
+            val snoozed = completed.copy(id = "snooze", isPinnedNotification = false)
+            db.upsert(completed)
+            db.upsert(snoozed)
+            fun pending(task: Task, slot: Int): PendingIntent? {
+                val uri = TaskScheduler.taskUri(task.id).buildUpon().appendQueryParameter("slot", slot.toString()).build()
+                val intent = Intent(app, TaskReminderReceiver::class.java).setData(uri).setAction(TaskReminderReceiver.REMINDER)
+                return PendingIntent.getBroadcast(app, TaskScheduler.reminderRequestCode(task.id, slot), intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE)
+            }
+            TaskScheduler.refresh(app, db, now = now)
+            assertNotNull(pending(completed, 0))
+            TaskScheduler.refresh(app, db, alarmFired = true, now = at)
+            assertNotNull(pending(completed, MAX_TASK_REMINDERS))
+            assertNotNull(pending(snoozed, MAX_TASK_REMINDERS))
+            val manager = app.getSystemService(NotificationManager::class.java)
+            assertTrue(manager.activeNotifications.any { it.tag == "pinned:" + completed.id && it.isOngoing })
+            db.setCompleted(completed.id, true, at, at)
+            TaskScheduler.snooze(app, db, snoozed.id, 15)
+            assertNull(pending(snoozed, MAX_TASK_REMINDERS))
+            TaskScheduler.refresh(app, db, now = at + 1)
+            assertNull(pending(completed, MAX_TASK_REMINDERS))
+            assertNotNull(pending(snoozed, MAX_TASK_REMINDERS + 1))
+            assertFalse(manager.activeNotifications.any { it.tag == "pinned:" + completed.id })
+        }
+    }
+
+    @Test fun briefingCountsAndFormatsInEnglishAndArabic() {
+        val day = LocalDate.of(2026, 12, 9)
+        val today = day.toEpochDay()
+        val tasks = (1..4).map { Task("task$it", title = "Task $it", dueDateEpochDay = today, sortOrder = it.toLong()) }
+        val overdue = Task("overdue", title = "Past due", dueDateEpochDay = today - 1)
+        val habits = listOf(
+            Habit("remaining", "Remaining", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "3"),
+            Habit("finished", "Finished"),
+            Habit("off-day", "Off day", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1"),
+            Habit("weekly", "Weekly target met", frequencyType = HabitFrequency.WEEKLY_TARGET, weeklyTarget = 1),
+            Habit("archived", "Archived", isArchived = true),
+        )
+        val logs = listOf(HabitLog("finished", today, 1), HabitLog("weekly", today - 1, 1))
+        val summary = MorningBriefingScheduler.summarize(day, tasks + overdue + overdue.copy(isCompleted = true), habits, logs)
+        assertEquals(MorningBriefingScheduler.Summary(4, 1, 1, listOf("Task 1", "Task 2", "Task 3")), summary)
+        assertFalse(summary.empty)
+        assertTrue(MorningBriefingScheduler.summarize(day, emptyList(), emptyList(), emptyList()).empty)
+
+        val app = RuntimeEnvironment.getApplication()
+        fun localized(lang: String) = app.createConfigurationContext(
+            Configuration(app.resources.configuration).apply { setLocale(Locale.forLanguageTag(lang)) })
+        assertEquals(listOf("Tasks due today: 4", "Overdue: 1", "Habits remaining today: 1"), summary.lines(localized("en")))
+        val ar = localized("ar")
+        assertEquals(listOf("مهام اليوم: ${Fmt.number(ar, 4)}", "المهام المتأخرة: ${Fmt.number(ar, 1)}",
+            "العادات المتبقية اليوم: ${Fmt.number(ar, 1)}"), summary.lines(ar))
+    }
+
+    @Test fun backupAndDatabasePreserveSettingsAndOldBackupDefaults() {
+        val app = RuntimeEnvironment.getApplication()
+        val task = Task("backup", title = "Settings", reminderOffsetMin = 15, isPinnedNotification = true,
+            constantAlertIntervalMin = 10, extraReminders = listOf(TaskReminder.BeforeDue(1440), TaskReminder.Exact(2_000_000_000L)))
+        TaskDb(app).use { db ->
+            db.upsert(task)
+            assertEquals(task, db.task(task.id))
+            val backup = TasksBackup.export(db.snapshot("device", 42))
+            assertEquals(task, TasksBackup.parse(backup).tasks.single())
+            val legacy = JSONObject(backup).apply {
+                put("schemaVersion", 1)
+                getJSONArray("tasks").getJSONObject(0).apply {
+                    remove("extraReminders")
+                    remove("isPinnedNotification")
+                    remove("constantAlertIntervalMin")
+                    put("reminderOffsetMin", 30)
+                }
+            }
+            assertEquals(task.copy(reminderOffsetMin = 30, extraReminders = emptyList(), isPinnedNotification = false,
+                constantAlertIntervalMin = 0), TasksBackup.parse(legacy.toString()).tasks.single())
+        }
+    }
+}

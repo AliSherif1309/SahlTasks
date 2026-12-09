@@ -352,7 +352,7 @@ class LaunchSmokeTest {
         val ctrl = Robolectric.buildActivity(TaskDetailActivity::class.java, intent).setup()
         drainRepository()
         val activity = ctrl.get()
-        for ((chip, item) in listOf(R.string.reminder to R.string.reminder_at_due, R.string.recurrence to R.string.repeat_hijri_monthly)) {
+        for ((chip, item) in listOf(R.string.add_task_reminder to R.string.reminder_at_due, R.string.recurrence to R.string.repeat_hijri_monthly)) {
             clickLabel(activity.window.decorView, activity.getString(chip))
             val dialog = ShadowDialog.getLatestDialog()
             assertTrue(dialog.isShowing)

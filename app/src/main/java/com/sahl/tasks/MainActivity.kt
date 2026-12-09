@@ -40,6 +40,7 @@ import java.util.Locale
  */
 class MainActivity : SahlActivity() {
     companion object {
+        const val ACTION_OPEN_TODAY = "com.sahl.tasks.OPEN_TODAY"
         const val EXTRA_QUICK_ADD = "com.sahl.tasks.extra.QUICK_ADD"
         private const val K_QUICK_TIME = "quick_time"
         private const val K_QUICK_REMINDER = "quick_reminder"
@@ -59,6 +60,7 @@ class MainActivity : SahlActivity() {
 
     private lateinit var habitsView: HabitsView
     private var habitsActive = false
+    private lateinit var switchTab: (Boolean) -> Unit
     private lateinit var repo: TaskRepo
     private lateinit var sync: FolderSyncManager
     private lateinit var back: SahlBack
@@ -311,6 +313,7 @@ class MainActivity : SahlActivity() {
         shell.addView(tabs, SahlUi.lp(start = dp(16), end = dp(16), top = dp(12), bottom = dp(8)))
         shell.addView(screens, SahlUi.lp(MATCH_PARENT, 0, 1f))
         root.addView(shell, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        switchTab = ::selectTab
         selectTab(habitsActive)
 
         // ---- Slide-in navigation drawer overlay ----
@@ -351,16 +354,24 @@ class MainActivity : SahlActivity() {
         if (drawerOpen) setDrawer(true)
         renderQuickChips()
         updateBackState()
-        focusQuickAdd(intent)
+        handleLaunchIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        focusQuickAdd(intent)
+        handleLaunchIntent(intent)
     }
 
-    private fun focusQuickAdd(intent: Intent?) {
+    private fun handleLaunchIntent(intent: Intent?) {
+        if (intent?.action == ACTION_OPEN_TODAY) {
+            intent.action = null
+            if (habitsActive) switchTab(false)
+            setDrawer(false)
+            toggleSearch(false)
+            selectView(SmartView.TODAY, null)
+            return
+        }
         if (intent?.getBooleanExtra(EXTRA_QUICK_ADD, false) != true) return
         intent.removeExtra(EXTRA_QUICK_ADD)
         setDrawer(false)
@@ -368,6 +379,11 @@ class MainActivity : SahlActivity() {
         selectView(SmartView.TODAY, null)
         quickInput.requestFocus()
         quickInput.post { getSystemService(InputMethodManager::class.java).showSoftInput(quickInput, InputMethodManager.SHOW_IMPLICIT) }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == NotificationHelper.PERMISSION_REQUEST) TaskScheduler.requestRefresh(this)
     }
 
     override fun onPause() {
@@ -784,9 +800,16 @@ class MainActivity : SahlActivity() {
             ))
             return
         }
-        SahlUi.optionsSheet(this, t.title, listOf(
+        SahlUi.optionsSheet(this, t.title, listOfNotNull(
             SahlUi.Option(getString(if (t.isCompleted) R.string.mark_active else R.string.mark_complete), R.drawable.ic_check, tint = p.green) {
                 toggleComplete(t)
+            },
+            if (t.isCompleted) null else SahlUi.Option(
+                getString(if (t.isPinnedNotification) R.string.notification_unpin else R.string.pin_to_status_bar),
+                R.drawable.ic_pin,
+            ) {
+                repo.setTaskPinned(t.id, !t.isPinnedNotification) { reload() }
+                if (!t.isPinnedNotification) NotificationHelper.requestPermission(this, NotificationHelper.PERMISSION_REQUEST)
             },
             SahlUi.Option(getString(R.string.move_to_trash), R.drawable.ic_delete, tint = p.red) {
                 repo.trashTask(t.id) {

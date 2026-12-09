@@ -27,24 +27,26 @@ object TaskSchedulePicker {
     )
     private val prayerNames = listOf(R.string.prayer_fajr, R.string.prayer_dhuhr, R.string.prayer_asr, R.string.prayer_maghrib, R.string.prayer_isha)
 
-    fun addChips(activity: Activity, row: LinearLayout, task: Task, change: (Task) -> Unit) {
+    fun addChips(activity: Activity, row: LinearLayout, task: Task, showReminder: Boolean = true, change: (Task) -> Unit) {
         val p = SahlUi.palette(activity)
         fun chip(label: String, icon: Int, selected: Boolean, onClick: () -> Unit) {
             row.addView(SahlUi.chip(activity, label, icon, p, selected, onClick = onClick),
                 SahlUi.lp(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, end = SahlUi.dp(activity, 8)))
         }
-        val reminder = if (task.reminderOffsetMin < 0) activity.getString(R.string.reminder)
-            else reminderLabel(activity, task.reminderOffsetMin)
-        chip(reminder, R.drawable.ic_time, task.reminderOffsetMin >= 0) {
-            SahlUi.optionsSheet(activity, activity.getString(R.string.reminder), offsets.map { offset ->
-                SahlUi.Option(reminderLabel(activity, offset), R.drawable.ic_time, task.reminderOffsetMin == offset) {
-                    change(task.copy(
-                        reminderOffsetMin = offset,
-                        dueDateEpochDay = task.dueDateEpochDay ?: Fmt.today().takeIf { offset >= 0 },
-                        dueTimeMin = task.dueTimeMin ?: (9 * 60).takeIf { offset >= 0 && task.prayerAnchor.isEmpty() },
-                    ))
-                }
-            })
+        if (showReminder) {
+            val reminder = if (task.reminderOffsetMin < 0) activity.getString(R.string.reminder)
+                else reminderLabel(activity, task.reminderOffsetMin)
+            chip(reminder, R.drawable.ic_time, task.reminderOffsetMin >= 0) {
+                SahlUi.optionsSheet(activity, activity.getString(R.string.reminder), offsets.map { offset ->
+                    SahlUi.Option(reminderLabel(activity, offset), R.drawable.ic_time, task.reminderOffsetMin == offset) {
+                        change(task.copy(
+                            reminderOffsetMin = offset,
+                            dueDateEpochDay = task.dueDateEpochDay ?: Fmt.today().takeIf { offset >= 0 },
+                            dueTimeMin = task.dueTimeMin ?: (9 * 60).takeIf { offset >= 0 && task.prayerAnchor.isEmpty() },
+                        ))
+                    }
+                })
+            }
         }
         val kind = task.recurrenceRule.substringBefore(':')
         chip(activity.getString(if (kind.isEmpty()) R.string.recurrence else kinds[kind] ?: R.string.recurrence),
@@ -195,7 +197,7 @@ object TaskSchedulePicker {
                 else a.getString(R.string.prayer_minutes_after, Fmt.number(a, minutes))
             SahlUi.Option(label, R.drawable.ic_time, task.prayerAnchor == anchor) {
                 change(task.copy(prayerAnchor = anchor, dueDateEpochDay = task.dueDateEpochDay ?: Fmt.today(),
-                    reminderOffsetMin = task.reminderOffsetMin.takeIf { it >= 0 } ?: 0))
+                    reminderOffsetMin = if (task.reminderChoices().isEmpty()) 0 else task.reminderOffsetMin))
             }
         })
     }

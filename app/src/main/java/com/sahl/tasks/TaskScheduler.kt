@@ -15,7 +15,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** One alarm for the earliest reminder, plus a date boundary while a widget or prayer link needs it. */
+/** Task and habit alarms, plus a date boundary while a widget or prayer link needs it. */
 object TaskScheduler {
     private const val PREFS = "task_reminders"
     internal const val CHANNEL = "task_reminders"
@@ -23,6 +23,11 @@ object TaskScheduler {
     private const val SHOWN = "shown:"
     private const val SNOOZE = "snooze:"
     private const val DEFAULT_TIME = 9 * 60
+    private const val FOLLOW_UP = "follow:"
+    private const val POSTED = "posted:"
+    private const val DAY_MS = 86_400_000L
+    private const val FOLLOW_UP_SLOT = MAX_TASK_REMINDERS
+    private const val SNOOZE_SLOT = FOLLOW_UP_SLOT + 1
 
     fun canUseExact(manager: AlarmManager): Boolean =
         Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()
@@ -37,8 +42,8 @@ object TaskScheduler {
     }
 
     /** Runs on the repository thread. Recorded triggers survive process death and delayed idle alarms. */
-    fun refresh(context: Context, db: TaskDb, alarmFired: Boolean = false, updateWidgets: Boolean = true) {
-        val now = System.currentTimeMillis()
+    fun refresh(context: Context, db: TaskDb, alarmFired: Boolean = false, updateWidgets: Boolean = true,
+                now: Long = System.currentTimeMillis()) {
         val zone = ZoneId.systemDefault()
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val tasks = db.tasks().filter { !it.isCompleted && it.trashedAt == 0L }
@@ -47,62 +52,84 @@ object TaskScheduler {
         val update = prefs.edit()
         val notifications = context.getSystemService(NotificationManager::class.java)
         val allowed = canNotify(context) && notifications.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
-        val reminders = tasks.filter { it.reminderOffsetMin >= 0 }
+        val reminders = tasks.filter { task ->
+            task.isPinnedNotification || task.reminderChoices().any { it is TaskReminder.BeforeDue }
+        }
         val day = today.toEpochDay()
         val anchorDay = reminders.asSequence().filter { it.prayerAnchor.isNotEmpty() }.mapNotNull { it.dueDateEpochDay }
             .filter { it >= day }.minOrNull()
         val queryPrayers = anchorDay != null && anchorDay <= day + 1
         val prayers = if (queryPrayers) AdhanUnionBridge.query(context) else emptyList()
-        val keep = mutableSetOf<String>()
-        var nextAt: Long? = null
-        var nextTask: Task? = null
-        for (task in reminders) {
+        val manager = context.getSystemService(AlarmManager::class.java)
+        // Cancel the single global alarm left by earlier versions. Its stored timestamps remain readable.
+        manager.cancel(broadcast(context, TaskReminderReceiver.REMINDER))
+        val prefixes = listOf(ARMED, SHOWN, SNOOZE, FOLLOW_UP, POSTED)
+        val endedIds = previous.keys.mapNotNull { key ->
+            prefixes.firstOrNull { key.startsWith(it) }?.let { key.removePrefix(it) }
+        }.toSet() - tasks.map { it.id }.toSet()
+        for (id in endedIds) {
+            prefixes.forEach { update.remove(it + id) }
+            for (slot in 0..SNOOZE_SLOT) cancelTaskAlarm(context, manager, id, slot)
+            dismiss(context, id)
+        }
+        for (task in tasks) {
             val id = task.id
-            val armedKey = ARMED + id
-            val shownKey = SHOWN + id
-            val snoozeKey = SNOOZE + id
-            val snoozed = previous[snoozeKey] as? Long
-            val oldArmed = previous[armedKey] as? Long
-            val shown = previous[shownKey] as? Long
-            val trigger = snoozed ?: reminderAt(task, zone, prayers) ?: continue
-            keep.add(shownKey)
-            if (snoozed != null) keep.add(snoozeKey)
-            if (snoozed == null && shown == trigger) continue
-            if (!allowed) continue
-            if (trigger <= now && (snoozed != null || (oldArmed == trigger && now - trigger < 86_400_000L))) {
-                if (alarmFired || trigger < now) {
-                    if (post(context, notifications, task)) {
-                        update.putLong(shownKey, reminderAt(task, zone, prayers) ?: trigger).remove(snoozeKey)
-                    }
-                    continue
+            val times = reminderTimes(task, dueAt(task, zone, prayers))
+            val armed = timesIn(previous[ARMED + id])
+            val shown = timesIn(previous[SHOWN + id]).intersect(times.toSet()).toMutableSet()
+            var posted = previous[POSTED + id] == true
+            var snooze = previous[SNOOZE + id] as? Long
+            var follow = FollowUp.decode(previous[FOLLOW_UP + id] as? String)
+                ?.takeIf { it.source in times && it.interval == task.constantAlertIntervalMin.validAlertInterval() && now <= it.until }
+            val alarms = mutableMapOf<Int, Long>()
+
+            if (snooze != null) {
+                follow = null
+                // Reminders that fall within the snooze window are covered by the snoozed alert.
+                shown.addAll(times.filter { it <= now })
+                if (allowed && snooze <= now && (alarmFired || snooze < now) && post(context, notifications, task)) {
+                    snooze = null
+                    posted = true
+                } else if (allowed) {
+                    alarms[SNOOZE_SLOT] = snooze
                 }
             }
-            if (trigger < now) continue
-            keep.add(armedKey)
-            update.putLong(armedKey, trigger)
-            if (nextAt == null || trigger < nextAt) {
-                nextAt = trigger
-                nextTask = task
+            if (allowed && snooze == null) {
+                val due = times.filter { it !in shown && (it == now && alarmFired ||
+                    it <= now && it in armed && now - it < DAY_MS && (alarmFired || it < now)) }
+                if (due.isNotEmpty() && post(context, notifications, task)) {
+                    posted = true
+                    shown.addAll(due)
+                    follow = FollowUp.start(due.last(), now, task.constantAlertIntervalMin)
+                } else if (follow != null && follow.at <= now) {
+                    follow = if (post(context, notifications, task)) follow.next(now) else null
+                }
+                times.forEachIndexed { index, at ->
+                    if (at >= now && at !in shown) alarms[index] = at
+                }
+                follow?.let { alarms[FOLLOW_UP_SLOT] = it.at }
             }
-        }
-        previous.keys.filter { it !in keep }.forEach { key ->
-            update.remove(key)
-            if (key.startsWith(SHOWN) && allowed) notifications.cancel(key.removePrefix(SHOWN), 0)
+            for (slot in 0..SNOOZE_SLOT) {
+                val at = alarms[slot]
+                if (at == null) cancelTaskAlarm(context, manager, id, slot)
+                else scheduleTaskAlarm(context, manager, id, slot, at)
+            }
+            update.putStringSet(ARMED + id, alarms.filterKeys { it < MAX_TASK_REMINDERS }.values.map(Long::toString).toSet())
+            // A snooze suppresses regular alarms temporarily; keep shown times for deduplication.
+            if (posted) update.putBoolean(POSTED + id, true)
+            if (times.isEmpty() && shown.isEmpty() && previous[SHOWN + id] is Long && !posted) dismiss(context, id)
+            update.putStringSet(SHOWN + id, shown.map(Long::toString).toSet())
+            if (snooze == null) update.remove(SNOOZE + id) else update.putLong(SNOOZE + id, snooze)
+            if (follow == null) update.remove(FOLLOW_UP + id) else update.putString(FOLLOW_UP + id, follow.encode())
+            if (alarms.isEmpty() && shown.isEmpty() && snooze == null && follow == null) {
+                update.remove(ARMED + id).remove(SHOWN + id)
+            }
         }
         update.apply()
-
-        val manager = context.getSystemService(AlarmManager::class.java)
-        val alarm = broadcast(context, TaskReminderReceiver.REMINDER)
-        if (nextAt != null && nextTask != null) {
-            val show = detail(context, nextTask.id)
-            if (canUseExact(manager)) {
-                try {
-                    manager.setAlarmClock(AlarmManager.AlarmClockInfo(nextAt, show), alarm)
-                } catch (_: SecurityException) {
-                    manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAt, alarm)
-                }
-            } else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAt, alarm)
-        } else manager.cancel(alarm)
+        val prayerDue = tasks.filter { it.isPinnedNotification && it.prayerAnchor.isNotEmpty() }
+            .associate { it.id to dueAt(it, zone, prayers) }
+        NotificationHelper.refreshPinned(context, tasks, prayerDue)
+        MorningBriefingScheduler.refresh(context, now, zone)
 
         refreshHabits(context, db, now, zone)
 
@@ -114,15 +141,77 @@ object TaskScheduler {
         else manager.cancel(boundary)
     }
 
-    private fun reminderAt(task: Task, zone: ZoneId, prayers: List<AdhanUnionBridge.Prayer>): Long? {
+    private fun dueAt(task: Task, zone: ZoneId, prayers: List<AdhanUnionBridge.Prayer>): Long? {
         val day = task.dueDateEpochDay ?: return null
         val fixed = runCatching {
             LocalDate.ofEpochDay(day).atTime(0, 0).plusMinutes((task.dueTimeMin ?: DEFAULT_TIME).toLong())
                 .atZone(zone).toInstant().toEpochMilli()
         }.getOrNull() ?: return null
-        val due = if (task.prayerAnchor.isEmpty()) fixed
-        else AdhanUnionBridge.resolve(task.prayerAnchor, day, prayers, zone) ?: fixed.takeIf { task.dueTimeMin != null } ?: return null
-        return due - task.reminderOffsetMin * 60_000L
+        return if (task.prayerAnchor.isEmpty()) fixed
+        else AdhanUnionBridge.resolve(task.prayerAnchor, day, prayers, zone) ?: fixed.takeIf { task.dueTimeMin != null }
+    }
+
+    internal fun reminderTimes(task: Task, dueAt: Long?): List<Long> =
+        task.reminderChoices().mapNotNull {
+            when (it) {
+                is TaskReminder.BeforeDue -> dueAt?.minus(it.minutes * 60_000L)
+                is TaskReminder.Exact -> it.at
+            }
+        }.distinct().sorted()
+
+    private fun timesIn(stored: Any?): Set<Long> = when (stored) {
+        is Long -> setOf(stored)
+        is Set<*> -> stored.mapNotNull { (it as? String)?.toLongOrNull() }.toSet()
+        else -> emptySet()
+    }
+
+    internal data class FollowUp(val source: Long, val at: Long, val until: Long, val interval: Int, val remaining: Int) {
+        fun next(now: Long): FollowUp? {
+            val nextAt = now + interval * 60_000L
+            return copy(at = nextAt, remaining = remaining - 1).takeIf { it.remaining > 0 && nextAt <= until }
+        }
+
+        fun encode(): String = listOf(source, at, until, interval, remaining).joinToString(",")
+
+        companion object {
+            fun start(source: Long, now: Long, interval: Int): FollowUp? =
+                interval.validAlertInterval().takeIf { it > 0 }?.let {
+                    FollowUp(source, now + it * 60_000L, now + 120 * 60_000L, it, 12)
+                }
+
+            fun decode(encoded: String?): FollowUp? {
+                val parts = encoded?.split(',')?.mapNotNull(String::toLongOrNull) ?: return null
+                if (parts.size != 5) return null
+                return FollowUp(parts[0], parts[1], parts[2], parts[3].toInt(), parts[4].toInt())
+            }
+        }
+    }
+
+    // The full task URI disambiguates any hash collisions between task IDs.
+    internal fun reminderRequestCode(id: String, slot: Int): Int = (id.hashCode() shl 3) or slot
+
+    private fun taskAlarm(context: Context, id: String, slot: Int, flags: Int): PendingIntent? =
+        PendingIntent.getBroadcast(context, reminderRequestCode(id, slot),
+            Intent(context, TaskReminderReceiver::class.java).setAction(TaskReminderReceiver.REMINDER)
+                .setData(taskUri(id).buildUpon().appendQueryParameter("slot", slot.toString()).build()),
+            PendingIntent.FLAG_IMMUTABLE or flags)
+
+    private fun cancelTaskAlarm(context: Context, manager: AlarmManager, id: String, slot: Int) {
+        taskAlarm(context, id, slot, PendingIntent.FLAG_NO_CREATE)?.let {
+            manager.cancel(it)
+            it.cancel()
+        }
+    }
+
+    private fun scheduleTaskAlarm(context: Context, manager: AlarmManager, id: String, slot: Int, at: Long) {
+        val alarm = taskAlarm(context, id, slot, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
+        if (canUseExact(manager)) {
+            try {
+                manager.setAlarmClock(AlarmManager.AlarmClockInfo(at, detail(context, id)), alarm)
+                return
+            } catch (_: SecurityException) { }
+        }
+        manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm)
     }
 
     internal const val HABIT_CHANNEL = "habit_reminders"
@@ -206,10 +295,11 @@ object TaskScheduler {
 
     fun snooze(context: Context, db: TaskDb, id: String, minutes: Int) {
         val task = db.task(id) ?: return
-        if (task.isCompleted || task.trashedAt != 0L || task.reminderOffsetMin < 0) return
+        if (task.isCompleted || task.trashedAt != 0L) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!prefs.contains(SHOWN + id)) return
-        prefs.edit().putLong(SNOOZE + id, System.currentTimeMillis() + minutes * 60_000L).apply()
+        prefs.edit().remove(FOLLOW_UP + id).remove(POSTED + id)
+            .putLong(SNOOZE + id, System.currentTimeMillis() + minutes * 60_000L).apply()
+        cancelTaskAlarm(context, context.getSystemService(AlarmManager::class.java), id, FOLLOW_UP_SLOT)
         dismiss(context, id)
     }
 
@@ -239,7 +329,7 @@ object TaskScheduler {
         false
     }
 
-    private fun action(context: Context, id: String, action: String, label: Int): Notification.Action =
+    internal fun action(context: Context, id: String, action: String, label: Int): Notification.Action =
         Notification.Action.Builder(null, context.getString(label), broadcast(context, action, id)).build()
 
     private fun broadcast(context: Context, action: String, id: String? = null): PendingIntent =
@@ -254,6 +344,6 @@ object TaskScheduler {
         .setData(taskUri(id)).putExtra(TaskDetailActivity.EXTRA_TASK_ID, id)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    private fun detail(context: Context, id: String): PendingIntent =
+    internal fun detail(context: Context, id: String): PendingIntent =
         PendingIntent.getActivity(context, 0, detailIntent(context, id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 }
