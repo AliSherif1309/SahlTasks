@@ -276,18 +276,39 @@ class MainActivity : SahlActivity() {
         screens.addView(mainCol, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         screens.addView(habitsView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         val shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val tabs = LinearLayout(this)
+        val tabs = LinearLayout(this).apply {
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = SahlUi.shape(p.surfaceAlt, dp(26), dp(1), p.ring)
+        }
+        val habitFab = SahlUi.iconButton(this, R.drawable.ic_add, getString(R.string.habit_create), p, Color.WHITE) {
+            habitsView.createHabit()
+        }.apply {
+            background = SahlUi.ripple(SahlUi.oval(SahlUi.EMERALD), Color.WHITE, dp(28))
+            elevation = dp(6).toFloat()
+        }
+        screens.addView(habitFab, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
+            marginEnd = dp(20); bottomMargin = dp(20)
+        })
         fun selectTab(habits: Boolean) {
             habitsActive = habits
             mainCol.visibility = if (habits) View.GONE else View.VISIBLE
             habitsView.visibility = if (habits) View.VISIBLE else View.GONE
             tabs.removeAllViews()
-            tabs.addView(SahlUi.chip(this, getString(R.string.habit_tasks), R.drawable.ic_list, p, !habits) { selectTab(false) })
-            tabs.addView(SahlUi.chip(this, getString(R.string.habit_tab), R.drawable.ic_habit_streak, p, habits) { selectTab(true) })
+            habitFab.visibility = if (habits) View.VISIBLE else View.GONE
+            listOf(false to R.string.habit_tasks, true to R.string.habit_tab).forEach { (value, title) ->
+                tabs.addView(SahlUi.label(this, getString(title), p, 15f, true,
+                    if (habits == value) Color.WHITE else p.muted).apply {
+                    gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
+                    minimumHeight = dp(44)
+                    background = SahlUi.ripple(SahlUi.shape(if (habits == value) SahlUi.EMERALD else Color.TRANSPARENT, dp(22)), p.green, dp(22))
+                    isSelected = habits == value; isClickable = true; isFocusable = true
+                    setOnClickListener { selectTab(value) }
+                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            }
             SahlUi.applyFont(tabs)
             if (habits) habitsView.reload()
         }
-        shell.addView(tabs)
+        shell.addView(tabs, SahlUi.lp(start = dp(16), end = dp(16), top = dp(12), bottom = dp(8)))
         shell.addView(screens, SahlUi.lp(MATCH_PARENT, 0, 1f))
         root.addView(shell, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         selectTab(habitsActive)

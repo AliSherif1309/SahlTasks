@@ -39,10 +39,25 @@ class LaunchSmokeTest {
         assertEquals(View.VISIBLE, habits.visibility)
         val selectedDay = Fmt.today() - 3
         val locale = ctrl.get().resources.configuration.locales[0]
+        val strip = descendants(habits).filterIsInstance<android.widget.LinearLayout>().single { it.tag == "habit_week" }
+        assertEquals(7, strip.childCount)
+        val width = SahlUi.dp(ctrl.get(), 320)
+        habits.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(SahlUi.dp(ctrl.get(), 640), View.MeasureSpec.EXACTLY))
+        habits.layout(0, 0, width, habits.measuredHeight)
+        for (i in 0 until 7) {
+            val day = strip.getChildAt(i)
+            val params = day.layoutParams as android.widget.LinearLayout.LayoutParams
+            assertEquals(0, params.width)
+            assertEquals(1f, params.weight, 0f)
+            assertTrue(day.width > 0)
+            assertTrue(day.left >= 0 && day.right <= strip.width)
+        }
+        assertEquals(if (lang == "ar") View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR, habits.layoutDirection)
         val dayLabel = java.time.LocalDate.ofEpochDay(selectedDay).format(
-            java.time.format.DateTimeFormatter.ofPattern("EEE d", locale)
+            java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", locale)
                 .withDecimalStyle(java.time.format.DecimalStyle.of(locale)))
-        clickLabel(habits, dayLabel)
+        assertTrue(descendants(habits).single { it.contentDescription?.toString() == dayLabel }.performClick())
         drainRepository()
         assertEquals(selectedDay, habits.selectedEpochDay)
         clickLabel(habits, ctrl.get().getString(R.string.habit_archived))
