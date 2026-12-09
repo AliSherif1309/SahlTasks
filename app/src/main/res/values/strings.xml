@@ -261,6 +261,12 @@
     <string name="habit_reminder_body">It is time for your habit</string>
     <string name="habit_reminder_count">Target: %1$d</string>
     <string name="habit_log_done">Log Done</string>
+    <string name="habit_momentum">%1$d / %2$d completed</string>
+    <string name="habit_today_title">Today\'s Habits</string>
+    <string name="habit_archived_title">Archived Habits</string>
+    <string name="habit_empty_title">Build lasting routines</string>
+    <string name="habit_empty_sub">Small steps today. Lasting progress tomorrow.</string>
+    <string name="habit_first">Create first habit</string>
     <string name="import_ticktick_habits">Import TickTick Habits (.xlsx)</string>
     <string name="import_ticktick_habits_desc">Import habits, reminders and daily logs. Reimporting updates matching names and dates.</string>
     <string name="import_ticktick_habits_busy">Importing habits…</string>

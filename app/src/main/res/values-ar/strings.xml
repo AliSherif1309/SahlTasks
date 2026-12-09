@@ -261,6 +261,12 @@
     <string name="habit_reminder_body">حان وقت عادتك</string>
     <string name="habit_reminder_count">الهدف: %1$d</string>
     <string name="habit_log_done">تسجيل الإنجاز</string>
+    <string name="habit_momentum">%1$d / %2$d مكتملة</string>
+    <string name="habit_today_title">عادات اليوم</string>
+    <string name="habit_archived_title">العادات المؤرشفة</string>
+    <string name="habit_empty_title">ابدأ بناء عاداتك اليومية</string>
+    <string name="habit_empty_sub">خطوات صغيرة اليوم، وتقدم مستمر كل يوم.</string>
+    <string name="habit_first">أنشئ عادتك الأولى</string>
     <string name="import_ticktick_habits">استيراد عادات TickTick (.xlsx)</string>
     <string name="import_ticktick_habits_desc">استيراد العادات والتذكيرات والسجلات اليومية. إعادة الاستيراد تحدّث الأسماء والتواريخ المتطابقة.</string>
     <string name="import_ticktick_habits_busy">جارٍ استيراد العادات…</string>
