@@ -232,20 +232,60 @@ class SettingsActivity : SahlActivity() {
         val card = SahlUi.card(this, p, padDp = 8)
         fun render() {
             val enabled = MorningBriefingScheduler.enabled(this)
-            val time = MorningBriefingScheduler.time(this)
+            val times = MorningBriefingScheduler.times(this)
             card.removeAllViews()
             card.addView(SahlUi.toggleRow(this, p, getString(R.string.briefing_title), R.drawable.ic_sun, enabled) {
                 MorningBriefingScheduler.setEnabled(this, !enabled)
                 if (!enabled) NotificationHelper.requestPermission(this, NotificationHelper.PERMISSION_REQUEST)
                 render()
             })
-            card.addView(SahlUi.sheetRow(this, p, getString(R.string.briefing_time), R.drawable.ic_time,
-                trailing = Fmt.time(this, time)) {
-                TimePickerDialog(this, { _, h, m ->
-                    MorningBriefingScheduler.setTime(this, h * 60 + m)
-                    render()
-                }, time / 60, time % 60, DateFormat.is24HourFormat(this)).show()
-            })
+            card.addView(SahlUi.label(this, getString(R.string.briefing_time), p, 15f, bold = true),
+                SahlUi.lp(start = dp(10), top = dp(8)))
+            card.addView(SahlUi.label(this, getString(R.string.briefing_capacity,
+                Fmt.number(this, times.size), Fmt.number(this, MorningBriefingScheduler.MAX_TIMES)), p, 13f, color = p.muted),
+                SahlUi.lp(start = dp(10), bottom = dp(6)))
+            val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+            val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            times.forEach { minutes ->
+                val formatted = MorningBriefingScheduler.format(minutes).map { ch ->
+                    if (ch in '0'..'9') Fmt.number(this, ch - '0') else ch.toString()
+                }.joinToString("")
+                val chip = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(8), dp(4), dp(4), dp(4))
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = dp(20).toFloat()
+                        setColor(p.bg)
+                        setStroke(dp(1), 0xFFD4A359.toInt())
+                    }
+                }
+                chip.addView(SahlUi.icon(this, R.drawable.ic_time, p.green, 18), SahlUi.lp(dp(18), dp(18), end = dp(6)))
+                chip.addView(SahlUi.label(this, formatted, p, 14f, bold = true))
+                if (times.size > 1) {
+                    chip.addView(SahlUi.iconButton(this, R.drawable.ic_close,
+                        getString(R.string.briefing_remove_time, formatted), p) {
+                        MorningBriefingScheduler.setTimes(this, times - minutes)
+                        render()
+                    })
+                }
+                chips.addView(chip, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(8)))
+            }
+            scroll.addView(chips)
+            card.addView(scroll, SahlUi.lp(start = dp(10), bottom = dp(6)))
+            if (times.size < MorningBriefingScheduler.MAX_TIMES) {
+                card.addView(SahlUi.chip(this, getString(R.string.briefing_add_time), R.drawable.ic_add, p, selected = true) {
+                    val initial = times.last()
+                    TimePickerDialog(this, { _, h, m ->
+                        val minutes = h * 60 + m
+                        if (minutes in times) Toast.makeText(this, R.string.briefing_duplicate_time, Toast.LENGTH_SHORT).show()
+                        else {
+                            MorningBriefingScheduler.setTimes(this, times + minutes)
+                            render()
+                        }
+                    }, initial / 60, initial % 60, true).show()
+                }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, start = dp(10), bottom = dp(8)))
+            }
             val showTitles = MorningBriefingScheduler.showOverdueTitlesInBriefing(this)
             card.addView(SahlUi.toggleRow(this, p, getString(R.string.briefing_show_overdue_titles),
                 R.drawable.ic_time, showTitles) {
