@@ -11,6 +11,38 @@ import java.time.chrono.HijrahDate
 class RecurrenceEngineTest {
     private fun day(date: String) = LocalDate.parse(date).toEpochDay()
 
+    @Test fun importedMonthlyRulesPreserveListAndMonthEndAcrossCompletions() {
+        for ((raw, start, feb, march) in listOf(
+            listOf("FREQ=MONTHLY;BYMONTHDAY=24", "2027-01-24", "2027-02-24", "2027-03-24"),
+            listOf("FREQ=MONTHLY;BYMONTHDAY=31", "2027-01-31", "2027-02-28", "2027-03-31"),
+            listOf("FREQ=MONTHLY;BYMONTHDAY=31", "2028-01-31", "2028-02-29", "2028-03-31"),
+            listOf("FREQ=MONTHLY;BYMONTHDAY=-1", "2027-01-31", "2027-02-28", "2027-03-31"),
+            listOf("FREQ=MONTHLY;COUNT=3", "2028-01-31", "2028-02-29", "2028-03-31"),
+        )) {
+            val task = Task("monthly", "work", "Review", dueDateEpochDay = day(start), dueTimeMin = 540,
+                recurrenceRule = TickTickImporter.parseRepeat(raw))
+            val next = requireNotNull(RecurrenceEngine.successor(task, emptyList(), day(start), 1)).task
+            assertEquals("work", next.listId)
+            assertEquals(day(feb), next.dueDateEpochDay)
+            assertEquals(540, next.dueTimeMin)
+            val third = requireNotNull(RecurrenceEngine.successor(next, emptyList(), day(feb), 2)).task
+            assertEquals("work", third.listId)
+            assertEquals(day(march), third.dueDateEpochDay)
+            if (raw.contains("COUNT")) assertNull(RecurrenceEngine.successor(third, emptyList(), day(march), 3))
+        }
+    }
+
+    @Test fun importedMonthlyWeekdaysIntervalsAndUntilAreHonored() {
+        fun next(raw: String, due: String) = RecurrenceEngine.next(TickTickImporter.parseRepeat(raw), day(due), null, day(due))?.nextDueEpochDay
+        assertEquals(day("2027-02-01"), next("FREQ=MONTHLY;BYDAY=1MO", "2027-01-04"))
+        assertEquals(day("2027-01-26"), next("FREQ=MONTHLY;BYDAY=TU,FR", "2027-01-22"))
+        assertEquals(day("2027-02-26"), next("FREQ=MONTHLY;BYDAY=-1FR", "2027-01-29"))
+        assertEquals(day("2027-03-24"), next("FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=24", "2027-01-24"))
+        assertEquals(day("2027-02-24"), next("FREQ=MONTHLY;BYMONTHDAY=24;UNTIL=20270224T235959Z", "2027-01-24"))
+        assertNull(next("FREQ=MONTHLY;BYMONTHDAY=24;UNTIL=20270223", "2027-01-24"))
+        assertNull(next("FREQ=MONTHLY;COUNT=1", "2027-01-24"))
+    }
+
     @Test fun missingDueDateUsesCompletionDayAndPreservesMonthlyAnchor() {
         val today = day("2028-01-31")
         val successor = requireNotNull(RecurrenceEngine.successor(

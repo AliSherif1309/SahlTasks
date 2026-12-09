@@ -325,7 +325,7 @@ class SettingsActivity : SahlActivity() {
         repo.io({ db ->
             val csv = readUriText(uri)
             val res = TickTickImporter.import(csv, db.lists(), now = repo.stamp())
-            db.applyAll(res.newLists, res.tasks, res.checklistItems)
+            db.applyTickTickImport(res)
             repo.refreshSurfaces(db)
             res
         }, { res ->

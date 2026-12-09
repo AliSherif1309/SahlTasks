@@ -882,6 +882,12 @@ class MainActivity : SahlActivity() {
                     SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(10)))
                 hasMeta = true
             }
+            if (RecurrenceEngine.next(t.recurrenceRule, t.dueDateEpochDay, t.dueTimeMin, today) != null) {
+                meta.addView(SahlUi.icon(this@MainActivity, R.drawable.ic_repeat, p.muted, 16).apply {
+                    contentDescription = getString(R.string.recurrence)
+                }, SahlUi.lp(dp(16), dp(16), end = dp(10)))
+                hasMeta = true
+            }
             progressMap[t.id]?.let { (done, total) ->
                 if (total > 0) {
                     val fg = if (done == total) p.green else p.muted

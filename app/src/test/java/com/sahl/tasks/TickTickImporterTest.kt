@@ -10,14 +10,49 @@ import java.time.ZoneOffset
 
 class TickTickImporterTest {
 
-    @Test fun importsRepresentableRepeatRulesAndRejectsUnsupportedParts() {
+    @Test fun importsSimpleRepeatRulesAndPreservesFiniteLimits() {
         assertEquals("DAILY:1", TickTickImporter.parseRepeat("RRULE:FREQ=DAILY"))
         assertEquals("WEEKLY:2:MON,WED", TickTickImporter.parseRepeat("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE"))
         assertEquals("MONTHLY:3", TickTickImporter.parseRepeat("RRULE:FREQ=MONTHLY;INTERVAL=3"))
         assertEquals("YEARLY:1", TickTickImporter.parseRepeat("RRULE:FREQ=YEARLY"))
-        assertEquals("", TickTickImporter.parseRepeat("RRULE:FREQ=DAILY;COUNT=4"))
+        assertTrue(TickTickImporter.parseRepeat("RRULE:FREQ=DAILY;COUNT=4").contains("COUNT=4"))
         val csv = "List Name,Title,Repeat\nInbox,Example,\"RRULE:FREQ=WEEKLY;BYDAY=MO,WE\""
         assertEquals("WEEKLY:1:MON,WED", TickTickImporter.import(csv, emptyList()).tasks.single().recurrenceRule)
+    }
+
+    @Test fun normalizesMonthlyVariantsCompletionRulesAndLegacyExports() {
+        val cases = mapOf(
+            "RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=24" to "2027-02-24",
+            "RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=-1" to "2027-02-28",
+            "RRULE:FREQ=MONTHLY;INTERVAL=1;TT_SKIP=WEEKEND" to "2027-02-24",
+            "TRIGGER:FREQ=MONTHLY;INTERVAL=1" to "2027-03-01",
+            "FREQ=MONTHLY" to "2027-02-24",
+            "ERULE:CYCLE=MONTH;INTERVAL=1" to "2027-02-24",
+            "Monthly" to "2027-02-24",
+        )
+        val due = LocalDate.parse("2027-01-24").toEpochDay()
+        val completed = LocalDate.parse("2027-02-01").toEpochDay()
+        cases.forEach { (raw, expected) ->
+            val rule = TickTickImporter.parseRepeat(raw)
+            assertTrue(raw, rule.isNotEmpty())
+            assertEquals(raw, LocalDate.parse(expected).toEpochDay(),
+                RecurrenceEngine.next(rule, if (raw.contains("BYMONTHDAY=-1")) due + 7 else due, null, completed)?.nextDueEpochDay)
+        }
+        assertEquals("AFTER_COMPLETE:3D", TickTickImporter.parseRepeat("TRIGGER:FREQ=DAILY;INTERVAL=3"))
+        assertEquals("MONTHLY:2", TickTickImporter.parseRepeat(" \" rrule:freq=monthly ; interval=2;WKST=SU;TT_OTHER=1 \" "))
+        for ((cycle, freq) in mapOf("DAY" to "DAILY", "WEEK" to "WEEKLY", "YEAR" to "YEARLY")) {
+            assertEquals("$freq:1", TickTickImporter.parseRepeat("ERULE:CYCLE=$cycle"))
+        }
+        for (invalid in listOf("FREQ=MONTHLY;INTERVAL=0", "FREQ=MONTHLY;BYMONTHDAY=0",
+            "FREQ=MONTHLY;BYDAY=6MO", "FREQ=DAILY;COUNT=0", "FREQ=MONTHLY;UNTIL=bad")) {
+            assertEquals(invalid, "", TickTickImporter.parseRepeat(invalid))
+        }
+    }
+
+    @Test fun headerDetectionAndQuotedRepeatAreCaseInsensitiveAndTrimmed() {
+        val csv = " list name , title , rEpEaT \nInbox,Example,\"  rrule:freq=monthly;interval=1;bymonthday=24  \""
+        val task = TickTickImporter.import(csv, emptyList()).tasks.single()
+        assertTrue(task.recurrenceRule.contains("BYMONTHDAY=24"))
     }
 
     private val sampleTickTickCsv = buildString {

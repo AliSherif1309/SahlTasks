@@ -80,24 +80,52 @@ object TickTickImporter {
     /** Status 0 = normal; 1 (completed) and 2 (archived/completed) are both completed. */
     fun isCompletedStatus(raw: String): Boolean = raw.trim().let { it == "1" || it == "2" }
 
-    /** Accept only RRULE components that the recurrence engine can faithfully represent. */
+    /** Normalize TickTick variants while retaining calendar selectors and finite limits. */
     fun parseRepeat(raw: String): String {
-        val rule = raw.trim().uppercase().removePrefix("RRULE:")
-        if (rule.isEmpty()) return ""
+        var rule = raw.trim().trim('"').trim().uppercase(java.util.Locale.ROOT)
+        val completion = rule.startsWith("TRIGGER:")
+        rule = rule.removePrefix("RRULE:").removePrefix("TRIGGER:").removePrefix("ERULE:")
+        if (rule in setOf("DAILY", "WEEKLY", "MONTHLY", "YEARLY")) return "$rule:1"
         val fields = linkedMapOf<String, String>()
+        val supported = setOf("FREQ", "INTERVAL", "BYDAY", "BYMONTHDAY", "COUNT", "UNTIL")
         for (part in rule.split(';')) {
-            val pair = part.split('=', limit = 2)
-            if (pair.size != 2 || pair[0] !in setOf("FREQ", "INTERVAL", "BYDAY") ||
-                fields.put(pair[0], pair[1]) != null) return ""
+            if (part.isBlank()) continue
+            val pair = part.split('=', limit = 2).map { it.trim() }
+            if (pair.size != 2) return ""
+            val key = if (pair[0] == "CYCLE") "FREQ" else pair[0]
+            if (key !in supported) continue // WKST and TickTick vendor hints are optional.
+            if (fields.put(key, pair[1]) != null) return ""
         }
-        val freq = fields["FREQ"]?.takeIf { it in setOf("DAILY", "WEEKLY", "MONTHLY", "YEARLY") } ?: return ""
+        val freq = when (val value = fields["FREQ"]) {
+            "DAY" -> "DAILY"; "WEEK" -> "WEEKLY"; "MONTH" -> "MONTHLY"; "YEAR" -> "YEARLY"
+            else -> value
+        }?.takeIf { it in setOf("DAILY", "WEEKLY", "MONTHLY", "YEARLY") } ?: return ""
         val every = (fields["INTERVAL"] ?: "1").toIntOrNull()?.takeIf { it in 1..9999 } ?: return ""
-        val byDay = fields["BYDAY"]
-        if (byDay == null) return "$freq:$every"
-        if (freq != "WEEKLY") return ""
+        fields["FREQ"] = freq
+        fields["INTERVAL"] = every.toString()
+        fields["BYMONTHDAY"]?.let { value ->
+            if (freq !in setOf("MONTHLY", "YEARLY") || value.split(',').any {
+                val day = it.toIntOrNull(); day == null || day == 0 || day !in -31..31
+            }) return ""
+        }
+        fields["BYDAY"]?.let { value ->
+            if (freq !in setOf("WEEKLY", "MONTHLY") || value.split(',').any {
+                !Regex("([+-]?[1-5])?(MO|TU|WE|TH|FR|SA|SU)").matches(it) ||
+                    (freq == "WEEKLY" && it.length != 2)
+            }) return ""
+        }
+        fields["COUNT"]?.let { if (it.toIntOrNull()?.takeIf { n -> n > 0 } == null) return "" }
+        fields["UNTIL"]?.let { if (RecurrenceEngine.untilDay(it) == null) return "" }
+        if (completion) fields["FROMCOMPLETION"] = "1"
+        if (fields.keys.any { it in setOf("BYMONTHDAY", "COUNT", "UNTIL") } ||
+            (freq == "MONTHLY" && fields.containsKey("BYDAY")) ||
+            (completion && fields.containsKey("BYDAY"))) {
+            return "RRULE:" + fields.entries.joinToString(";") { "${it.key}=${it.value}" }
+        }
+        if (completion) return "AFTER_COMPLETE:$every" + mapOf("DAILY" to "D", "WEEKLY" to "W", "MONTHLY" to "M", "YEARLY" to "Y")[freq]
         val names = mapOf("MO" to "MON", "TU" to "TUE", "WE" to "WED", "TH" to "THU", "FR" to "FRI", "SA" to "SAT", "SU" to "SUN")
-        val days = byDay.split(',').map { names[it] ?: return "" }.distinct()
-        return "$freq:$every:${days.joinToString(",")}"
+        val days = fields["BYDAY"]?.split(',')?.distinct()?.joinToString(",") { names.getValue(it) }
+        return "$freq:$every" + (days?.let { ":$it" } ?: "")
     }
 
     private val TT_FORMAT: DateTimeFormatter = DateTimeFormatterBuilder()
@@ -216,7 +244,7 @@ object TickTickImporter {
         newId: () -> String = Ids::uuid,
     ): Result {
         val rows = parseCsv(csv, keepQuotedCr = true)
-        val headerIndex = rows.indexOfFirst { r -> r.any { it.trim() == "Title" } && r.any { it.trim() == "List Name" } }
+        val headerIndex = rows.indexOfFirst { r -> r.any { it.trim().equals("Title", true) } && r.any { it.trim().equals("List Name", true) } }
         if (headerIndex < 0) throw ImportException("Not a TickTick backup: header row with Title / List Name not found")
         val header = rows[headerIndex].map { it.trim() }
         fun col(name: String) = header.indexOfFirst { it.equals(name, ignoreCase = true) }
