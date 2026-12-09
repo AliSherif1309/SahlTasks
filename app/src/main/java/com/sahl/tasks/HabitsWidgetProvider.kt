@@ -153,7 +153,7 @@ class HabitsWidgetService : RemoteViewsService() {
                 setTextColor(R.id.widget_task_subtitle, if (row.done) p.green else p.muted)
                 setViewVisibility(R.id.widget_task_priority, View.GONE)
                 setImageViewResource(R.id.widget_task_checkbox, if (row.done) R.drawable.ic_check else R.drawable.ic_radio_off)
-                setInt(R.id.widget_task_checkbox, "setColorFilter", p.green)
+                setInt(R.id.widget_task_checkbox, "setColorFilter", WIDGET_EMERALD)
                 setContentDescription(R.id.widget_task_checkbox, context.getString(
                     if (row.done) R.string.widget_habit_done_description else R.string.widget_log_habit, row.habit.name,
                 ))

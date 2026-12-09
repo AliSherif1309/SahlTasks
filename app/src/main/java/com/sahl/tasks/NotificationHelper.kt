@@ -12,6 +12,7 @@ import android.widget.RemoteViews
 import android.view.View
 import android.os.Bundle
 import android.os.Build
+import android.os.SystemClock
 import android.content.pm.PackageManager
 import java.time.Instant
 import java.time.ZoneId
@@ -119,11 +120,24 @@ internal object NotificationHelper {
         manager.createNotificationChannel(NotificationChannel(
             FOCUS_RUNNING_CHANNEL, localized.getString(R.string.focus_title), NotificationManager.IMPORTANCE_LOW,
         ))
-        val notification = Notification.Builder(localized, FOCUS_RUNNING_CHANNEL)
-            .setSmallIcon(R.drawable.ic_focus_timer)
-            .setContentTitle(localized.getString(if (session.isBreak) R.string.focus_break_running else R.string.focus_running))
-            .setContentText(taskTitle)
-            .setWhen(System.currentTimeMillis() + remaining)
+        val title = localized.getString(if (session.isBreak) R.string.focus_break_running else R.string.focus_running)
+        val body = taskTitle ?: localized.getString(if (session.isBreak) R.string.focus_break else R.string.focus_title)
+        val pause = Notification.Action.Builder(null, localized.getString(R.string.focus_pause),
+            FocusTimer.action(context, FocusTimer.PAUSE, session.id)).build()
+        val stop = Notification.Action.Builder(null, localized.getString(R.string.focus_stop),
+            FocusTimer.action(context, FocusTimer.STOP, session.id)).build()
+        val expanded = card(localized, R.layout.sahl_notif_expanded_live, title, body)
+        expanded.setViewVisibility(R.id.sahl_notif_chronometer, View.VISIBLE)
+        expanded.setChronometer(R.id.sahl_notif_chronometer, SystemClock.elapsedRealtime() + remaining.coerceAtLeast(0), null, true)
+        expanded.setChronometerCountDown(R.id.sahl_notif_chronometer, true)
+        expanded.setViewVisibility(R.id.sahl_notif_actions, View.VISIBLE)
+        listOf(R.id.sahl_notif_action_1 to pause, R.id.sahl_notif_action_2 to stop).forEach { (id, action) ->
+            expanded.setViewVisibility(id, View.VISIBLE)
+            expanded.setTextViewText(id, action.title)
+            expanded.setOnClickPendingIntent(id, action.actionIntent)
+        }
+        val notification = decorate(localized, Notification.Builder(localized, FOCUS_RUNNING_CHANNEL), title, body, expanded)
+            .setWhen(System.currentTimeMillis() + remaining.coerceAtLeast(0))
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
             .setShowWhen(true)
@@ -131,10 +145,8 @@ internal object NotificationHelper {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .addAction(Notification.Action.Builder(null, localized.getString(R.string.focus_pause),
-                FocusTimer.action(context, FocusTimer.PAUSE, session.id)).build())
-            .addAction(Notification.Action.Builder(null, localized.getString(R.string.focus_stop),
-                FocusTimer.action(context, FocusTimer.STOP, session.id)).build())
+            .addAction(pause)
+            .addAction(stop)
             .build()
         try { manager.notify(FOCUS_RUNNING_ID, notification) } catch (_: SecurityException) { }
     }
@@ -146,9 +158,9 @@ internal object NotificationHelper {
         manager.createNotificationChannel(NotificationChannel(
             FOCUS_COMPLETE_CHANNEL, localized.getString(R.string.focus_completion_channel), NotificationManager.IMPORTANCE_DEFAULT,
         ))
-        val notification = Notification.Builder(localized, FOCUS_COMPLETE_CHANNEL)
-            .setSmallIcon(R.drawable.ic_focus_timer)
-            .setContentTitle(localized.getString(if (isBreak) R.string.focus_break_finished else R.string.focus_finished))
+        val title = localized.getString(if (isBreak) R.string.focus_break_finished else R.string.focus_finished)
+        val body = localized.getString(if (isBreak) R.string.focus_break else R.string.focus_title)
+        val notification = alert(localized, Notification.Builder(localized, FOCUS_COMPLETE_CHANNEL), title, body)
             .setContentIntent(openFocus(context))
             .setAutoCancel(true)
             .build()

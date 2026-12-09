@@ -83,6 +83,10 @@ class TasksWidgetProvider : AppWidgetProvider() {
     }
 }
 
+internal const val WIDGET_EMERALD_DEEP = 0xFF0E4D3B.toInt()
+internal const val WIDGET_EMERALD = 0xFF0D9488.toInt()
+internal const val WIDGET_GOLD = 0xFFD4A359.toInt()
+
 internal fun widgetCard(context: Context, title: Int, empty: Int, count: String): RemoteViews {
     val p = SahlUi.palette(context)
     return RemoteViews(context.packageName, R.layout.widget_tasks).apply {
@@ -91,9 +95,9 @@ internal fun widgetCard(context: Context, title: Int, empty: Int, count: String)
         setTextViewText(R.id.widget_title, context.getString(title))
         setTextViewText(R.id.widget_count, count)
         setTextViewText(R.id.widget_empty, context.getString(empty))
-        setInt(R.id.widget_header, "setBackgroundColor", SahlUi.EMERALD_DEEP)
-        setTextColor(R.id.widget_count, p.gold)
-        setInt(R.id.widget_refresh, "setColorFilter", p.gold)
+        setInt(R.id.widget_header, "setBackgroundColor", WIDGET_EMERALD_DEEP)
+        setTextColor(R.id.widget_count, WIDGET_GOLD)
+        setInt(R.id.widget_refresh, "setColorFilter", WIDGET_GOLD)
         setTextColor(R.id.widget_empty, p.muted)
         setContentDescription(R.id.widget_refresh, context.getString(R.string.widget_refresh))
         setEmptyView(R.id.widget_tasks_list, R.id.widget_empty)
