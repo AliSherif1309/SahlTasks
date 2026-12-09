@@ -104,9 +104,11 @@ object TaskScheduler {
             } else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAt, alarm)
         } else manager.cancel(alarm)
 
+        refreshHabits(context, db, now, zone)
+
         val boundary = broadcast(context, TaskReminderReceiver.BOUNDARY)
         val hasWidgets = if (updateWidgets) TasksWidgetProvider.refresh(context, db) else TasksWidgetProvider.hasWidgets(context)
-        val boundaryDay = if (hasWidgets || queryPrayers) day + 1 else anchorDay?.minus(1)
+        val boundaryDay = if (hasWidgets || queryPrayers || db.habits().any { !it.isArchived && it.prayerAnchor.isNotEmpty() }) day + 1 else anchorDay?.minus(1)
         val midnight = boundaryDay?.let { runCatching { LocalDate.ofEpochDay(it).atStartOfDay(zone).toInstant().toEpochMilli() }.getOrNull() }
         if (midnight != null) manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, midnight, boundary)
         else manager.cancel(boundary)
@@ -122,6 +124,85 @@ object TaskScheduler {
         else AdhanUnionBridge.resolve(task.prayerAnchor, day, prayers, zone) ?: fixed.takeIf { task.dueTimeMin != null } ?: return null
         return due - task.reminderOffsetMin * 60_000L
     }
+
+    internal const val HABIT_CHANNEL = "habit_reminders"
+    internal const val HABIT_REQUEST_CODE = 1
+    private const val HABIT_PREFS = "habit_alarm_ids"
+
+    internal fun nextHabitAt(habit: Habit, now: Long, zone: ZoneId, completedToday: Boolean,
+                             prayers: List<AdhanUnionBridge.Prayer>): Long? {
+        if (habit.isArchived || habit.deletedAt != 0L || (habit.reminderTimeMin == null && habit.prayerAnchor.isEmpty())) return null
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val weekdays = habit.weekdaysCsv.split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
+        for (offset in 0..7) {
+            val date = today.plusDays(offset.toLong())
+            if (offset == 0 && completedToday) continue
+            if (habit.frequencyType == HabitFrequency.WEEKDAYS && date.dayOfWeek.value !in weekdays) continue
+            val fixed = habit.reminderTimeMin?.takeIf { it in 0..1439 }?.let {
+                date.atStartOfDay().plusMinutes(it.toLong()).atZone(zone).toInstant().toEpochMilli()
+            }
+            val at = if (habit.prayerAnchor.isNotEmpty())
+                AdhanUnionBridge.resolve(habit.prayerAnchor, date.toEpochDay(), prayers, zone) ?: fixed
+            else fixed
+            if (at != null && at > now) return at
+        }
+        return null
+    }
+
+    private fun habitBroadcast(context: Context, action: String, id: String): PendingIntent =
+        PendingIntent.getBroadcast(context, HABIT_REQUEST_CODE, Intent(context, TaskReminderReceiver::class.java)
+            .setAction(action).setData(habitUri(id)), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    internal fun habitUri(id: String): Uri = Uri.Builder().scheme("sahltasks").authority("habit").appendPath(id).build()
+
+    private fun habitDetail(context: Context, id: String): PendingIntent = PendingIntent.getActivity(
+        context, HABIT_REQUEST_CODE, Intent(context, HabitDetailActivity::class.java).setData(habitUri(id))
+            .putExtra(HabitDetailActivity.EXTRA_HABIT_ID, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    private fun refreshHabits(context: Context, db: TaskDb, now: Long, zone: ZoneId) {
+        val manager = context.getSystemService(AlarmManager::class.java)
+        val prefs = context.getSharedPreferences(HABIT_PREFS, Context.MODE_PRIVATE)
+        val habits = db.habits().filter { !it.isArchived && it.deletedAt == 0L }
+        val prayers = if (habits.any { it.prayerAnchor.isNotEmpty() }) AdhanUnionBridge.query(context) else emptyList()
+        val day = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toEpochDay()
+        val logs = db.habitLogs(from = day, to = day).associateBy { it.habitId }
+        val armed = mutableSetOf<String>()
+        for (habit in habits) {
+            val target = if (habit.goalType == HabitGoal.CHECK) 1 else habit.targetCount.coerceAtLeast(1)
+            val at = nextHabitAt(habit, now, zone, (logs[habit.id]?.value ?: 0) >= target, prayers) ?: continue
+            val alarm = habitBroadcast(context, TaskReminderReceiver.HABIT_REMINDER, habit.id)
+            if (canUseExact(manager)) {
+                try { manager.setAlarmClock(AlarmManager.AlarmClockInfo(at, habitDetail(context, habit.id)), alarm) }
+                catch (_: SecurityException) { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm) }
+            } else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm)
+            armed.add(habit.id)
+        }
+        (prefs.getStringSet("ids", emptySet()) ?: emptySet()).filter { it !in armed }.forEach {
+            manager.cancel(habitBroadcast(context, TaskReminderReceiver.HABIT_REMINDER, it))
+        }
+        prefs.edit().putStringSet("ids", armed).apply()
+    }
+
+    internal fun postHabit(context: Context, db: TaskDb, id: String) {
+        val habit = db.habits().firstOrNull { it.id == id && !it.isArchived } ?: return
+        val day = LocalDate.now().toEpochDay()
+        val value = db.habitLogs(id, day, day).firstOrNull()?.value ?: 0
+        val target = if (habit.goalType == HabitGoal.CHECK) 1 else habit.targetCount.coerceAtLeast(1)
+        if (value >= target || !canNotify(context)) return
+        val localized = SahlUi.localize(context)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(HABIT_CHANNEL, localized.getString(R.string.habit_reminder_channel), NotificationManager.IMPORTANCE_HIGH))
+        val body = if (habit.goalType == HabitGoal.COUNT) localized.getString(R.string.habit_reminder_count, target) else localized.getString(R.string.habit_reminder_body)
+        val notification = Notification.Builder(localized, HABIT_CHANNEL).setSmallIcon(R.drawable.ic_sahl_mono)
+            .setContentTitle(habit.name).setContentText(body).setContentIntent(habitDetail(context, id))
+            .setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE)
+            .addAction(Notification.Action.Builder(null, localized.getString(R.string.habit_log_done), habitBroadcast(context, TaskReminderReceiver.HABIT_DONE, id)).build()).build()
+        try { manager.notify("habit:" + id, 1, notification) } catch (_: SecurityException) { }
+    }
+
+    internal fun dismissHabit(context: Context, id: String) =
+        context.getSystemService(NotificationManager::class.java).cancel("habit:" + id, 1)
 
     fun snooze(context: Context, db: TaskDb, id: String, minutes: Int) {
         val task = db.task(id) ?: return
