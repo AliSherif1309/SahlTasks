@@ -426,7 +426,7 @@ class SettingsActivity : SahlActivity() {
     private fun exportBackup(uri: Uri) {
         val devId = sync.deviceId
         repo.io({ db ->
-            val json = TasksBackup.export(db.snapshot(devId, System.currentTimeMillis()))
+            val json = TasksBackup.export(db.snapshot(devId, System.currentTimeMillis(), includeTemplates = true))
             contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
                 ?: throw IllegalStateException("Cannot write file")
         }, {
@@ -452,7 +452,8 @@ class SettingsActivity : SahlActivity() {
                 repo.write({ db ->
                     val current = db.snapshot(devId, System.currentTimeMillis())
                     val plan = TasksBackup.restorePlan(parsed, current, repo.stamp())
-                    db.applyAll(plan.lists, plan.tasks, plan.checklistItems, plan.habits, plan.habitLogs)
+                    db.applyAll(plan.lists, plan.tasks, plan.checklistItems, plan.habits, plan.habitLogs,
+                        replaceTemplates = plan.taskTemplates)
                 }, {
                     SahlUi.dialog(this, getString(R.string.import_backup), getString(R.string.import_backup_done))
                 })

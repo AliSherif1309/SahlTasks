@@ -1,5 +1,8 @@
 package com.sahl.tasks
 
+import org.json.JSONArray
+import org.json.JSONObject
+
 /**
  * Full JSON backup / restore format (`sahl-tasks-backup.json`). It is the same document as a sync
  * snapshot, validated strictly on import: `appId == "com.sahl.tasks"`, `schemaVersion in 1..3`, all
@@ -13,7 +16,44 @@ object TasksBackup {
 
     class BackupException(msg: String, cause: Throwable? = null) : Exception(msg, cause)
 
-    fun export(snapshot: Snapshot): String = FolderSyncEngine.toJsonObject(snapshot).toString(2)
+    fun export(snapshot: Snapshot): String = FolderSyncEngine.toJsonObject(snapshot).apply {
+        put("taskTemplates", JSONArray().apply {
+            snapshot.taskTemplates.forEach { template ->
+                put(JSONObject().apply {
+                    put("id", template.id)
+                    put("name", template.name)
+                    put("title", template.title)
+                    put("notes", template.notes)
+                    put("priority", template.priority)
+                    put("listId", template.listId ?: JSONObject.NULL)
+                    put("subtasksJson", JSONArray(template.subtasksJson))
+                    put("defaultReminderOffsetMin", template.defaultReminderOffsetMin)
+                    put("createdAt", template.createdAt)
+                })
+            }
+        })
+    }.toString(2)
+
+    private fun readTemplates(document: JSONObject): List<TaskTemplate> {
+        if (!document.has("taskTemplates")) return emptyList()
+        val templates = document.getJSONArray("taskTemplates")
+        return (0 until templates.length()).map { index ->
+            val template = templates.getJSONObject(index)
+            val items = template.getJSONArray("subtasksJson")
+            require((0 until items.length()).all { items.get(it) is String })
+            TaskTemplate(
+                id = template.getString("id").also { require(it.isNotBlank()) },
+                name = template.getString("name").also { require(it.isNotBlank()) },
+                title = template.getString("title").also { require(it.isNotBlank()) },
+                notes = template.optString("notes"),
+                priority = template.optInt("priority").coerceIn(0, 3),
+                listId = if (template.isNull("listId")) null else template.getString("listId"),
+                subtasksJson = items.toString(),
+                defaultReminderOffsetMin = template.optInt("defaultReminderOffsetMin", -1).coerceAtLeast(-1),
+                createdAt = template.optLong("createdAt"),
+            )
+        }
+    }
 
     fun parse(text: String): Snapshot {
         if (text.isBlank()) throw BackupException("Empty file")
@@ -32,7 +72,13 @@ object TasksBackup {
         s.habitLogs.firstOrNull { it.deletedAt == 0L && it.habitId !in habitIds }?.let {
             throw BackupException("Habit log ${it.id} references a missing habit")
         }
-        return s
+        val templates = try {
+            readTemplates(JSONObject(text))
+        } catch (e: Exception) {
+            throw BackupException("Invalid task templates", e)
+        }
+        if (templates.any { !ids.add(it.id) }) throw BackupException("Duplicate task template id")
+        return s.copy(taskTemplates = templates)
     }
 
     data class Summary(val lists: Int, val tasks: Int, val checklistItems: Int)
@@ -61,6 +107,6 @@ object TasksBackup {
         val keepH = bh.map { it.id }.toSet(); val keepG = bg.map { it.id }.toSet()
         val th = current.habits.filter { it.id !in keepH && it.deletedAt == 0L }.map { it.copy(deletedAt = now, updatedAt = now) }
         val tg = current.habitLogs.filter { it.id !in keepG && it.deletedAt == 0L }.map { it.copy(deletedAt = now, updatedAt = now) }
-        return Snapshot(current.deviceId, now, bl + tl, bt + tt, bi + ti, habits = bh + th, habitLogs = bg + tg)
+        return Snapshot(current.deviceId, now, bl + tl, bt + tt, bi + ti, habits = bh + th, habitLogs = bg + tg, taskTemplates = backup.taskTemplates)
     }
 }

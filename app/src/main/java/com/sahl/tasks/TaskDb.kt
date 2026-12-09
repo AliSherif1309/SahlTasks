@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import org.json.JSONArray
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.ExecutorService
@@ -25,7 +26,7 @@ class TaskDb(
 ) : SQLiteOpenHelper(context, NAME, null, VERSION) {
     companion object {
         const val NAME = "sahl_tasks.db"
-        const val VERSION = 5
+        const val VERSION = 6
         private val PHASE_TWO_COLUMNS = listOf(
             "reminder_offset_min INTEGER NOT NULL DEFAULT -1",
             "recurrence_rule TEXT NOT NULL DEFAULT ''",
@@ -82,6 +83,7 @@ class TaskDb(
         addPhaseTwoColumns(db)
         createHabitTables(db)
         addNotificationColumns(db)
+        addOrganizationSchema(db)
         db.execSQL("CREATE INDEX idx_tasks_list ON tasks(list_id, deleted_at)")
         db.execSQL("CREATE INDEX idx_items_task ON checklist_items(task_id, deleted_at)")
     }
@@ -91,17 +93,30 @@ class TaskDb(
         if (oldVersion < 3) checklistRepairStamp = repairCollapsedChecklistItems(db)
         if (oldVersion < 4) createHabitTables(db)
         if (oldVersion < 5) addNotificationColumns(db)
+        if (oldVersion < 6) addOrganizationSchema(db)
     }
 
-    private fun addNotificationColumns(db: SQLiteDatabase) {
+    private fun addOrganizationSchema(db: SQLiteDatabase) {
+        addTaskColumns(db, listOf("is_pinned_to_top INTEGER NOT NULL DEFAULT 0"))
+        db.execSQL("""CREATE TABLE IF NOT EXISTS task_templates (
+            id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT '', priority INTEGER NOT NULL DEFAULT 0,
+            list_id TEXT, subtasks_json TEXT NOT NULL DEFAULT '[]',
+            default_reminder_offset_min INTEGER NOT NULL DEFAULT -1, created_at INTEGER NOT NULL DEFAULT 0
+        )""")
+    }
+
+    private fun addNotificationColumns(db: SQLiteDatabase) = addTaskColumns(db, listOf(
+        "extra_reminders_json TEXT NOT NULL DEFAULT '[]'",
+        "is_pinned_notification INTEGER NOT NULL DEFAULT 0",
+        "constant_alert_interval_min INTEGER NOT NULL DEFAULT 0",
+    ))
+
+    private fun addTaskColumns(db: SQLiteDatabase, columns: List<String>) {
         val existing = db.rawQuery("PRAGMA table_info(tasks)", null).use { cursor ->
             buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
         }
-        listOf(
-            "extra_reminders_json TEXT NOT NULL DEFAULT '[]'",
-            "is_pinned_notification INTEGER NOT NULL DEFAULT 0",
-            "constant_alert_interval_min INTEGER NOT NULL DEFAULT 0",
-        ).filter { it.substringBefore(' ') !in existing }.forEach { db.execSQL("ALTER TABLE tasks ADD COLUMN $it") }
+        columns.filter { it.substringBefore(' ') !in existing }.forEach { db.execSQL("ALTER TABLE tasks ADD COLUMN $it") }
     }
 
     private fun createHabitTables(db: SQLiteDatabase) {
@@ -193,6 +208,7 @@ class TaskDb(
         recurrenceRule = str("recurrence_rule"), prayerAnchor = str("prayer_anchor"),
         extraReminders = FolderSyncEngine.readReminders(org.json.JSONArray(str("extra_reminders_json"))),
         isPinnedNotification = long("is_pinned_notification") != 0L,
+        isPinnedToTop = long("is_pinned_to_top") != 0L,
         constantAlertIntervalMin = long("constant_alert_interval_min").toInt().validAlertInterval(),
     )
     private fun Cursor.toItem() = ChecklistItem(str("id"), str("task_id"), str("text"), long("is_done") != 0L,
@@ -215,6 +231,7 @@ class TaskDb(
         put("recurrence_rule", t.recurrenceRule); put("prayer_anchor", t.prayerAnchor)
         put("extra_reminders_json", FolderSyncEngine.remindersJson(t).toString())
         put("is_pinned_notification", if (t.isPinnedNotification) 1 else 0)
+        put("is_pinned_to_top", if (t.isPinnedToTop) 1 else 0)
         put("constant_alert_interval_min", t.constantAlertIntervalMin.validAlertInterval())
     }
     private fun values(i: ChecklistItem) = ContentValues().apply {
@@ -268,8 +285,54 @@ class TaskDb(
             str("task_id") to (long("d").toInt() to long("n").toInt())
         }.toMap()
 
-    fun snapshot(deviceId: String, now: Long): Snapshot =
-        Snapshot(deviceId, now, lists(true), tasks(true), allItems(true), habits = habits(true), habitLogs = habitLogs(includeDeleted = true))
+    fun snapshot(deviceId: String, now: Long, includeTemplates: Boolean = false): Snapshot =
+        Snapshot(deviceId, now, lists(true), tasks(true), allItems(true), habits = habits(true),
+            habitLogs = habitLogs(includeDeleted = true), taskTemplates = if (includeTemplates) templates() else emptyList())
+
+    fun templates(): List<TaskTemplate> =
+        query("SELECT * FROM task_templates ORDER BY created_at DESC, id", null) {
+            TaskTemplate(str("id"), str("name"), str("title"), str("notes"), long("priority").toInt(),
+                strOrNull("list_id"), str("subtasks_json"), long("default_reminder_offset_min").toInt(), long("created_at"))
+        }
+
+    fun upsert(template: TaskTemplate) {
+        val values = ContentValues().apply {
+            put("id", template.id)
+            put("name", template.name)
+            put("title", template.title)
+            put("notes", template.notes)
+            put("priority", template.priority)
+            put("list_id", template.listId)
+            put("subtasks_json", template.subtasksJson)
+            put("default_reminder_offset_min", template.defaultReminderOffsetMin)
+            put("created_at", template.createdAt)
+        }
+        check(writableDatabase.insertWithOnConflict("task_templates", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
+    }
+
+    fun deleteTemplate(id: String) {
+        writableDatabase.delete("task_templates", "id = ?", arrayOf(id))
+    }
+
+    fun createTemplate(taskId: String, now: Long): TaskTemplate? {
+        val task = task(taskId) ?: return null
+        return TaskTemplate(Ids.uuid(), task.title, task.title, task.notes, task.priority, task.listId,
+            JSONArray(checklist(taskId).map { it.text }).toString(), task.reminderOffsetMin, now).also { upsert(it) }
+    }
+
+    fun instantiateTemplate(id: String, now: Long): Task? {
+        val template = templates().firstOrNull { it.id == id } ?: return null
+        val listId = template.listId?.takeIf { list -> lists().any { it.id == list } }
+        val order = (tasks().maxOfOrNull { it.sortOrder } ?: 0L) + 1
+        val task = Task(Ids.uuid(), listId, template.title, template.notes, priority = template.priority,
+            sortOrder = order, createdAt = now, updatedAt = now, reminderOffsetMin = template.defaultReminderOffsetMin)
+        val subtasks = JSONArray(template.subtasksJson)
+        val items = (0 until subtasks.length()).map { index ->
+            ChecklistItem(Ids.uuid(), task.id, subtasks.getString(index), sortOrder = index.toLong(), updatedAt = now)
+        }
+        applyAll(emptyList(), listOf(task), items)
+        return task
+    }
 
     // ------------------------------------------------------------------ writes
 
@@ -344,11 +407,29 @@ class TaskDb(
     }
 
     /** Writes many records atomically (sync merge, import, restore). */
-    fun applyAll(lists: List<TaskList>, tasks: List<Task>, items: List<ChecklistItem>, habits: List<Habit> = emptyList(), logs: List<HabitLog> = emptyList()) {
+    fun applyAll(
+        lists: List<TaskList>, tasks: List<Task>, items: List<ChecklistItem>,
+        habits: List<Habit> = emptyList(), logs: List<HabitLog> = emptyList(),
+        replaceTemplates: List<TaskTemplate>? = null,
+    ) {
+        transaction {
+            lists.forEach { upsert(it) }
+            tasks.forEach { upsert(it) }
+            items.forEach { upsert(it) }
+            habits.forEach { upsert(it) }
+            logs.forEach { upsert(it) }
+            if (replaceTemplates != null) {
+                writableDatabase.delete("task_templates", null, null)
+                replaceTemplates.forEach { upsert(it) }
+            }
+        }
+    }
+
+    internal fun transaction(work: () -> Unit) {
         val db = writableDatabase
         db.beginTransaction()
         try {
-            lists.forEach { upsert(it) }; tasks.forEach { upsert(it) }; items.forEach { upsert(it) }; habits.forEach { upsert(it) }; logs.forEach { upsert(it) }
+            work()
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -446,7 +527,8 @@ class TaskRepo private constructor(val app: Context) {
         if (stored == null) db.upsert(t.copy(updatedAt = stamp()))
         else if (stored.deletedAt == 0L) db.upsert(t.copy(
             isCompleted = stored.isCompleted, completedAt = stored.completedAt,
-            trashedAt = stored.trashedAt, isPinnedNotification = stored.isPinnedNotification, updatedAt = stamp(),
+            trashedAt = stored.trashedAt, isPinnedNotification = stored.isPinnedNotification,
+            isPinnedToTop = stored.isPinnedToTop, updatedAt = stamp(),
         ))
     }, done)
 
@@ -460,6 +542,45 @@ class TaskRepo private constructor(val app: Context) {
             db.upsert(it.copy(isPinnedNotification = pinned, updatedAt = stamp()))
         }
     }, done)
+
+    fun setPinnedToTop(id: String, pinned: Boolean, done: () -> Unit) = write({ db ->
+        db.task(id)?.takeIf { it.trashedAt == 0L && !it.isCompleted }?.let {
+            db.upsert(it.copy(isPinnedToTop = pinned, updatedAt = stamp()))
+        }
+    }, done)
+
+    sealed interface BatchEdit {
+        data object Complete : BatchEdit
+        data class Reschedule(val day: Long) : BatchEdit
+        data class Move(val listId: String?) : BatchEdit
+        data class Delete(val permanently: Boolean) : BatchEdit
+    }
+
+    fun editTasks(ids: Set<String>, edit: BatchEdit, done: () -> Unit) = write({ db ->
+        val now = System.currentTimeMillis()
+        val s = stamp()
+        db.transaction {
+            if (edit is BatchEdit.Move && edit.listId != null && db.lists().none { it.id == edit.listId }) {
+                return@transaction
+            }
+            ids.mapNotNull { db.task(it) }.forEach { task ->
+                if ((task.trashedAt > 0) != (edit is BatchEdit.Delete && edit.permanently)) return@forEach
+                when (edit) {
+                    BatchEdit.Complete -> db.setCompleted(task.id, true, now, s)
+                    is BatchEdit.Reschedule -> db.upsert(task.copy(dueDateEpochDay = edit.day, updatedAt = s))
+                    is BatchEdit.Move -> db.upsert(task.copy(listId = edit.listId, updatedAt = s))
+                    is BatchEdit.Delete -> if (edit.permanently) tombstoneTask(db, task, s)
+                        else db.upsert(task.copy(trashedAt = s, updatedAt = s))
+                }
+            }
+        }
+    }, done)
+
+    fun instantiateTemplate(id: String, done: (Task?) -> Unit, failed: (Throwable) -> Unit) =
+        io({ db -> db.instantiateTemplate(id, stamp()).also { if (it != null) refreshSurfaces(db) } }, { created ->
+            if (created != null) FolderSyncManager.get(app).scheduleExport()
+            done(created)
+        }, failed)
 
     fun setCompleted(t: Task, completed: Boolean, done: () -> Unit = {}) =
         write({ db -> db.setCompleted(t.id, completed, System.currentTimeMillis(), stamp()) }, done)
