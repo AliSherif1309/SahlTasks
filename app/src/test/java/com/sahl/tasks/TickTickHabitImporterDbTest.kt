@@ -32,7 +32,7 @@ Reminder: 05:00</t></is></c></row>
     }.toByteArray()
 
     @Test fun databaseReimportUpsertsByHabitAndDayAndLeavesOtherDataIntact() {
-        val app = RuntimeEnvironment.getApplication<Application>()
+        val app = RuntimeEnvironment.getApplication()
         app.deleteDatabase(TaskDb.NAME)
         TaskDb(app).use { db ->
             db.upsert(Habit("old", " read ", notes = "old"))

@@ -339,12 +339,20 @@ class SettingsActivity : SahlActivity() {
     }
 
     private var importingHabits = false
+    private var habitImportProgress: android.app.Dialog? = null
+
+    override fun onDestroy() {
+        habitImportProgress?.dismiss()
+        habitImportProgress = null
+        super.onDestroy()
+    }
 
     private fun importTickTickHabits(uri: Uri) {
         if (importingHabits) return
         importingHabits = true
         val progress = SahlUi.dialog(this, getString(R.string.import_ticktick_habits),
             getString(R.string.import_ticktick_habits_busy), actions = emptyList()).apply { setCancelable(false) }
+        habitImportProgress = progress
         repo.io({ db ->
             val result = contentResolver.openInputStream(uri)?.use {
                 TickTickHabitImporter.import(it, db, repo.stamp())
@@ -354,6 +362,7 @@ class SettingsActivity : SahlActivity() {
         }, { result ->
             importingHabits = false
             progress.dismiss()
+            habitImportProgress = null
             sync.scheduleExport()
             if (!isFinishing && !isDestroyed) SahlUi.dialog(this, getString(R.string.import_ticktick_habits),
                 getString(R.string.import_ticktick_habits_done, result.habitsCreated, result.habitsUpdated,
@@ -361,6 +370,7 @@ class SettingsActivity : SahlActivity() {
         }, {
             importingHabits = false
             progress.dismiss()
+            habitImportProgress = null
             if (!isFinishing && !isDestroyed) SahlUi.dialog(this, getString(R.string.import_ticktick_habits),
                 getString(R.string.import_ticktick_habits_failed))
         })
