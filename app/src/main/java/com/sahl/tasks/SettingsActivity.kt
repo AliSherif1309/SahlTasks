@@ -355,7 +355,7 @@ class SettingsActivity : SahlActivity() {
         habitImportProgress = progress
         repo.io({ db ->
             val result = contentResolver.openInputStream(uri)?.use {
-                TickTickHabitImporter.import(it, db, repo.stamp())
+                TickTickHabitImporter.import(it, db, repo.stamp(), cacheDir = cacheDir)
             } ?: throw IllegalStateException("Cannot open workbook")
             repo.refreshSurfaces(db)
             result
@@ -375,10 +375,10 @@ class SettingsActivity : SahlActivity() {
             if (!isFinishing && !isDestroyed) SahlUi.dialog(this, getString(R.string.import_ticktick_habits),
                 getString(R.string.import_ticktick_habits_failed, when {
                     err.message == "Workbook too large" -> "SIZE_LIMIT"
-                    err is java.util.zip.ZipException -> "ZIP_INVALID"
-                    err is org.xmlpull.v1.XmlPullParserException -> "XML_INVALID"
-                    err is java.io.IOException -> "READ_FAILED"
-                    else -> "WORKBOOK_INVALID"
+                    err is java.util.zip.ZipException -> "ZIP_INVALID (${err.javaClass.simpleName})"
+                    err is org.xmlpull.v1.XmlPullParserException -> "XML_INVALID (${err.javaClass.simpleName})"
+                    err is java.io.IOException -> "READ_FAILED (${err.javaClass.simpleName})"
+                    else -> "WORKBOOK_INVALID (${err.javaClass.simpleName})"
                 }))
         })
     }

@@ -1,11 +1,14 @@
 package com.sahl.tasks
 
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
-import java.util.zip.ZipInputStream
+import java.util.zip.CRC32
+import java.util.zip.ZipException
+import java.util.zip.ZipFile
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
@@ -22,32 +25,66 @@ object TickTickHabitImporter {
     private fun key(name: String) = name.trim().lowercase(Locale.ROOT)
     private fun date(raw: String): LocalDate? = runCatching { LocalDate.parse(raw.trim()) }.getOrNull()
 
-    /** Parse everything before any DB mutation, so malformed workbooks cannot partly import. */
-    fun parse(input: InputStream, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): Parsed {
-        val files = linkedMapOf<String, ByteArray>()
-        var total = 0L
-        var entries = 0
-        ZipInputStream(input).use { zip ->
+    private fun readWorkbook(input: InputStream, cacheDir: File?): Map<String, ByteArray> = input.use {
+        val tempFile = File.createTempFile("ticktick_habits_", ".xlsx", cacheDir)
+        try {
             val buffer = ByteArray(8192)
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                require(++entries <= MAX_ENTRIES) { "Too many ZIP entries" }
-                val name = entry.name
-                require(!name.startsWith('/') && name.split('/').none { it == ".." }) { "Invalid ZIP path" }
-                val keep = name == "xl/workbook.xml" || name == "xl/_rels/workbook.xml.rels" ||
-                    name == "xl/sharedStrings.xml" || name.matches(Regex("xl/worksheets/sheet[^/]*\\.xml"))
-                val out = if (keep) ByteArrayOutputStream() else null
+            tempFile.outputStream().use { out ->
+                var compressed = 0
                 while (true) {
-                    val count = zip.read(buffer)
+                    val count = input.read(buffer)
                     if (count < 0) break
-                    total += count
-                    require(total <= MAX_BYTES) { "Workbook too large" }
-                    out?.write(buffer, 0, count)
+                    compressed += count
+                    require(compressed <= MAX_BYTES) { "Workbook too large" }
+                    out.write(buffer, 0, count)
                 }
-                if (out != null) require(files.put(name, out.toByteArray()) == null) { "Duplicate ZIP entry" }
-                zip.closeEntry()
             }
+
+            // The central directory supplies sizes for streaming ZIP64 entries on Android.
+            ZipFile(tempFile).use { zip ->
+                require(zip.size() <= MAX_ENTRIES) { "Too many ZIP entries" }
+                val files = linkedMapOf<String, ByteArray>()
+                val entries = zip.entries()
+                var total = 0L
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val name = entry.name
+                    require(!name.startsWith('/') && name.split('/').none { it == ".." }) { "Invalid ZIP path" }
+                    val keep = name == "xl/workbook.xml" || name == "xl/_rels/workbook.xml.rels" ||
+                        name == "xl/sharedStrings.xml" || name.matches(Regex("xl/worksheets/sheet[^/]*\\.xml"))
+                    val out = if (keep) ByteArrayOutputStream() else null
+                    val crc = CRC32()
+                    val start = total
+                    zip.getInputStream(entry).use { data ->
+                        while (true) {
+                            val count = data.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            require(total <= MAX_BYTES) { "Workbook too large" }
+                            crc.update(buffer, 0, count)
+                            out?.write(buffer, 0, count)
+                        }
+                    }
+                    if (total - start != entry.size || crc.value != entry.crc) {
+                        throw ZipException("Invalid ZIP entry size or CRC")
+                    }
+                    if (out != null) require(files.put(name, out.toByteArray()) == null) { "Duplicate ZIP entry" }
+                }
+                files
+            }
+        } finally {
+            tempFile.delete()
         }
+    }
+
+    /** Parse everything before any DB mutation, so malformed workbooks cannot partly import. */
+    fun parse(
+        input: InputStream,
+        now: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault(),
+        cacheDir: File? = null
+    ): Parsed {
+        val files = readWorkbook(input, cacheDir)
         val shared = mutableListOf<String>()
         files["xl/sharedStrings.xml"]?.takeIf { it.isNotEmpty() }?.let { bytes ->
             var text = StringBuilder()
@@ -160,8 +197,13 @@ object TickTickHabitImporter {
             ImportResult(created.size, updated.size, logChanges.size, parsed.skippedRows))
     }
 
-    fun import(input: InputStream, db: TaskDb, now: Long = System.currentTimeMillis()): ImportResult {
-        val parsed = parse(input, now)
+    fun import(
+        input: InputStream,
+        db: TaskDb,
+        now: Long = System.currentTimeMillis(),
+        cacheDir: File? = null
+    ): ImportResult {
+        val parsed = parse(input, now, cacheDir = cacheDir)
         val sql = db.writableDatabase
         sql.beginTransaction()
         try {

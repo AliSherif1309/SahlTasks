@@ -1,16 +1,23 @@
 package com.sahl.tasks
 
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.zip.ZipEntry
+import java.util.zip.ZipException
 import java.util.zip.ZipOutputStream
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [30], manifest = org.robolectric.annotation.Config.NONE, application = android.app.Application::class)
 class TickTickHabitImporterTest {
+    @get:Rule val cache = TemporaryFolder()
+
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;")
     private fun cell(ref: String, value: String, type: String = "inlineStr") =
         if (type == "inlineStr") "<c r=\"$ref\" t=\"inlineStr\"><is><t>${esc(value)}</t></is></c>"
@@ -36,10 +43,81 @@ class TickTickHabitImporterTest {
         return zip(listOf("xl/workbook.xml" to book, "xl/_rels/workbook.xml.rels" to rels) +
             sheets.mapIndexed { i, s -> "xl/worksheets/sheet${i + 1}.xml" to s.second }.reversed() + extra)
     }
-    private fun parse(bytes: ByteArray) = TickTickHabitImporter.parse(bytes.inputStream(), 42L, ZoneOffset.UTC)
+    private fun littleEndian(bytes: ByteArray) = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+
+    /** Force ZIP64 local headers and 64-bit streaming descriptors on a small ZIP. */
+    private fun streamingZip64(bytes: ByteArray): ByteArray {
+        val zip = littleEndian(bytes)
+        val end = bytes.size - 22
+        val entryCount = zip.getShort(end + 10).toInt()
+        var centralOffset = zip.getInt(end + 16)
+        val local = ByteArrayOutputStream()
+        val central = ByteArrayOutputStream()
+        repeat(entryCount) {
+            val localOffset = zip.getInt(centralOffset + 42)
+            val compressedSize = zip.getInt(centralOffset + 20)
+            val size = zip.getInt(centralOffset + 24)
+            val nameLength = zip.getShort(localOffset + 26).toInt()
+            val extraLength = zip.getShort(localOffset + 28).toInt()
+            val dataOffset = localOffset + 30 + nameLength + extraLength
+            val descriptor = dataOffset + compressedSize
+            check(zip.getShort(localOffset + 6).toInt() and 0x8 != 0)
+            check(zip.getInt(descriptor) == 0x08074b50)
+
+            val newOffset = local.size()
+            val header = littleEndian(bytes.copyOfRange(localOffset, localOffset + 30))
+            header.putShort(4, 45)
+            header.putInt(18, -1).putInt(22, -1)
+            header.putShort(28, (extraLength + 20).toShort())
+            local.write(header.array())
+            local.write(bytes, localOffset + 30, nameLength + extraLength)
+            // Sizes are unknown in the local ZIP64 extra field until the descriptor.
+            local.write(littleEndian(ByteArray(20)).putShort(1).putShort(16).putLong(0).putLong(0).array())
+            local.write(bytes, dataOffset, compressedSize)
+            local.write(bytes, descriptor, 8) // Signature and CRC.
+            local.write(littleEndian(ByteArray(16)).putLong(compressedSize.toLong()).putLong(size.toLong()).array())
+
+            val next = centralOffset + 46 + zip.getShort(centralOffset + 28) +
+                zip.getShort(centralOffset + 30) + zip.getShort(centralOffset + 32)
+            val record = littleEndian(bytes.copyOfRange(centralOffset, next))
+            record.putShort(6, 45).putInt(42, newOffset)
+            central.write(record.array())
+            centralOffset = next
+        }
+        val footer = littleEndian(bytes.copyOfRange(end, bytes.size))
+        footer.putInt(12, central.size()).putInt(16, local.size())
+        central.writeTo(local)
+        local.write(footer.array())
+        return local.toByteArray()
+    }
+
+    private fun parse(bytes: ByteArray) =
+        TickTickHabitImporter.parse(bytes.inputStream(), 42L, ZoneOffset.UTC, cache.root)
+
     private fun reject(bytes: ByteArray) {
         try { parse(bytes); fail("Expected invalid workbook to be rejected") } catch (_: IllegalArgumentException) {
-        } catch (_: IllegalStateException) { } catch (_: org.xmlpull.v1.XmlPullParserException) { }
+        } catch (_: IllegalStateException) { } catch (_: org.xmlpull.v1.XmlPullParserException) { } catch (_: ZipException) { }
+        assertTrue(cache.root.listFiles()!!.isEmpty())
+    }
+
+    @Test fun importsAllSheetsAndLogsFromStreamingZip64() {
+        val bytes = streamingZip64(workbook(listOf(
+            "Read" to sheet(rows = row("2026-01-03", "4", note = "Four pages")),
+            "Walk" to sheet("Goal: 1 Count/day", rows = row("2026-01-04"))
+        )))
+        val firstHeader = littleEndian(bytes)
+        assertEquals(45, firstHeader.getShort(4).toInt())
+        assertEquals(0x8, firstHeader.getShort(6).toInt() and 0x8)
+        assertEquals(-1, firstHeader.getInt(18))
+        assertEquals(-1, firstHeader.getInt(22))
+
+        val parsed = parse(bytes)
+        assertEquals(listOf("Read", "Walk"), parsed.habits.map { it.name })
+        assertEquals(parsed.habits.map { it.id }, parsed.logs.map { it.habitId })
+        assertEquals(listOf(4, 1), parsed.logs.map { it.value })
+        assertEquals("Four pages", parsed.logs.first().note)
+        assertEquals(0, parsed.skippedRows)
+        assertTrue(cache.root.listFiles()!!.isEmpty())
     }
 
     @Test fun importsMetadataSparseLogsAndWorkbookOrder() {
@@ -185,6 +263,13 @@ class TickTickHabitImporterTest {
         reject(workbook(listOf("Read" to "<worksheet><row r=\"1\">${cell("A1", "Not a habit")}</row></worksheet>")))
         reject(zip(listOf("xl/workbook.xml" to "<workbook/>")))
         reject(zip(listOf("../bad" to "ignored")))
+    }
+
+    @Test fun boundsCompressedBytesAndRemovesTemporaryFile() {
+        val bytes = workbook(listOf("Read" to sheet())).copyOf(TickTickHabitImporter.MAX_BYTES + 1)
+        val error = assertThrows(IllegalArgumentException::class.java) { parse(bytes) }
+        assertEquals("Workbook too large", error.message)
+        assertTrue(cache.root.listFiles()!!.isEmpty())
     }
 
     @Test fun boundsEntryCountAndUncompressedBytesIncludingIgnoredEntries() {
