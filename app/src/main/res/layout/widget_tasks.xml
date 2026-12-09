@@ -11,7 +11,7 @@
         android:id="@+id/widget_header"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#0B5D4B"
+        android:background="#0E4D3B"
         android:gravity="center_vertical"
         android:paddingStart="14dp"
         android:paddingEnd="4dp"

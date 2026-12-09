@@ -1,7 +1,11 @@
 package com.sahl.tasks
 
 import org.json.JSONObject
+import android.app.Notification
+import android.app.NotificationManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,6 +32,28 @@ class FocusTimerTest {
         assertEquals(0L, resumed.remaining(afterReboot))
         assertEquals(25, resumed.earnedMinutes(afterReboot))
         assertEquals(0, resumed.copy(isBreak = true).earnedMinutes(afterReboot))
+    }
+
+    @Test fun focusNotificationsUseSignatureCardsAndKeepActions() {
+        val app = RuntimeEnvironment.getApplication()
+        val localized = SahlUi.localize(app)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val session = FocusTimer.Session("signature", null, false, 25 * minute, 25 * minute, FocusTimer.clock(app))
+        NotificationHelper.showOngoingFocus(app, session, 25 * minute, "Write")
+        val running = manager.activeNotifications.single { it.id == 3 }.notification
+        assertEquals(R.drawable.ic_stat_sahl_tasks, running.smallIcon.resId)
+        assertEquals(R.layout.sahl_notif_collapsed, running.contentView.layoutId)
+        assertEquals(R.layout.sahl_notif_expanded_live, running.bigContentView.layoutId)
+        assertEquals(listOf(localized.getString(R.string.focus_pause), localized.getString(R.string.focus_stop)),
+            running.actions.map { it.title.toString() })
+        assertTrue(running.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        NotificationHelper.clearOngoingFocus(app)
+        assertFalse(manager.activeNotifications.any { it.id == 3 })
+        NotificationHelper.showFocusCompletion(app, false)
+        val complete = manager.activeNotifications.single { it.id == 4 }.notification
+        assertEquals(R.drawable.ic_stat_sahl_tasks, complete.smallIcon.resId)
+        assertEquals(R.layout.sahl_notif_expanded_alert, complete.bigContentView.layoutId)
+        assertTrue(complete.flags and Notification.FLAG_AUTO_CANCEL != 0)
     }
 
     @Test fun databaseAndBackupKeepDailyAndTaskTotalsAndReadLegacyBackups() {

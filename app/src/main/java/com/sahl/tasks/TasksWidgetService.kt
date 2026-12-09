@@ -60,7 +60,7 @@ class TasksWidgetService : RemoteViewsService() {
                 setTextColor(R.id.widget_task_title, p.ink)
                 setTextColor(R.id.widget_task_subtitle, p.muted)
                 setInt(R.id.widget_task_priority, "setColorFilter", p.priorityColor(task.priority))
-                setInt(R.id.widget_task_checkbox, "setColorFilter", p.green)
+                setInt(R.id.widget_task_checkbox, "setColorFilter", WIDGET_EMERALD)
                 setContentDescription(R.id.widget_task_checkbox, context.getString(R.string.widget_complete_task, task.title))
                 setOnClickFillInIntent(R.id.widget_task_row, TasksWidgetProvider.fill(task.id, false))
                 setOnClickFillInIntent(R.id.widget_task_checkbox, TasksWidgetProvider.fill(task.id, true))
