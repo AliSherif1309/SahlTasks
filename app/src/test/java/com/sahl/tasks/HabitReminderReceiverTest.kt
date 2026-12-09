@@ -3,6 +3,8 @@ package com.sahl.tasks
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.Intent
+import android.content.Context
+import android.os.Handler
 import android.os.Looper
 import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
@@ -16,11 +18,13 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [29])
 class HabitReminderReceiverTest {
     @Test fun reminderAndDoneWriteLogDismissAndRearm() {
         val app = RuntimeEnvironment.getApplication()
         val repo = TaskRepo.get(app)
+        val sync = FolderSyncManager.get(app)
+        app.getSharedPreferences("sahl_tasks_sync", Context.MODE_PRIVATE).edit().putString("folder_uri", "content://test/tree/folder").commit()
         val id = "receiver-habit-test"
         val today = LocalDate.now().toEpochDay()
         repo.db.upsert(Habit(id, "Water", goalType = HabitGoal.COUNT, targetCount = 4, reminderTimeMin = 600))
@@ -35,6 +39,10 @@ class HabitReminderReceiverTest {
         val notifications = shadowOf(app.getSystemService(NotificationManager::class.java))
         assertTrue(notifications.allNotifications.isNotEmpty())
         send(TaskReminderReceiver.HABIT_DONE)
+        val handlerField = sync.javaClass.getDeclaredField("main").apply { isAccessible = true }
+        val runnableField = sync.javaClass.getDeclaredField("exportRunnable").apply { isAccessible = true }
+        assertTrue((handlerField.get(sync) as Handler).hasCallbacks(runnableField.get(sync) as Runnable))
+        sync.disconnect()
         assertEquals(4, repo.db.habitLogs(id, today, today).single().value)
         assertTrue(notifications.allNotifications.isEmpty())
         assertTrue(shadowOf(app.getSystemService(AlarmManager::class.java)).scheduledAlarms.isNotEmpty())
