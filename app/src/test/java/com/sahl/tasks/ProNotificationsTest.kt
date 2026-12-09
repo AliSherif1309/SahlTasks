@@ -111,7 +111,7 @@ class ProNotificationsTest {
             NotificationHelper.briefingLines(en, summary, true))
         assertEquals(listOf("Overdue: 2") + enTail, NotificationHelper.briefingLines(en, summary, false))
         val ar = localized("ar")
-        val arTail = listOf("مهام اليوم: ${Fmt.number(ar, 4)}") + tasks.map { it.title } +
+        val arTail = listOf("المهام المستحقة اليوم: ${Fmt.number(ar, 4)}") + tasks.map { it.title } +
             "العادات المتبقية اليوم: ${Fmt.number(ar, 1)}"
         assertEquals(listOf("متأخرة: Older task", "متأخرة: Past due") + arTail,
             NotificationHelper.briefingLines(ar, summary, true))
