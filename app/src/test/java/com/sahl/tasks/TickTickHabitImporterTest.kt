@@ -64,6 +64,36 @@ class TickTickHabitImporterTest {
         assertNull(parsed.habits[1].reminderTimeMin)
     }
 
+    @Test fun importsNamedTickTickHabitsWithNormalArchivedAndPartialLogs() {
+        val shared = "<sst><si><t>Basic Information\nHabit Name: الرحيق المختوم\nGoal: 1 Count/day\nHabit Status: NORMAL\nFrequency: every day\nReminder:</t></si></sst>"
+        val arabic = "<worksheet><sheetData><row r=\"1\">${cell("A1", "0", "s")}</row>" +
+            row("2026-01-02", "1", "Completed") + "</sheetData></worksheet>"
+        val parsed = parse(workbook(listOf(
+            "Quran" to sheet("Habit Name: Quran\nGoal: 10 Minute/day\nHabit Status: NORMAL\nFrequency: every Tuesday, Friday\nReminder: 05:00 19:00",
+                row("2026-01-02", "4", "Partially Completed", "Read four minutes") +
+                    row("2026-01-03", "0", "Not Completed", r = 5)),
+            "الرحيق المختوم" to arabic,
+            "Take Kenazole" to sheet("Habit Name: Take Kenazole\nGoal: 1 Count/day\nHabit Status: ARCHIVED\nFrequency: 3 days per week\nReminder:",
+                row("2026-01-02"))
+        ), listOf("xl/sharedStrings.xml" to shared)))
+        assertEquals(listOf("Quran", "الرحيق المختوم", "Take Kenazole"), parsed.habits.map { it.name })
+        assertEquals(listOf(false, false, true), parsed.habits.map { it.isArchived })
+        assertEquals(listOf(HabitGoal.COUNT, HabitGoal.CHECK, HabitGoal.CHECK), parsed.habits.map { it.goalType })
+        assertEquals(listOf(HabitFrequency.WEEKDAYS, HabitFrequency.DAILY, HabitFrequency.WEEKLY_TARGET), parsed.habits.map { it.frequencyType })
+        assertEquals("2,5", parsed.habits.first().weekdaysCsv)
+        assertEquals(3, parsed.habits.last().weeklyTarget)
+        assertEquals(300, parsed.habits.first().reminderTimeMin)
+        assertNull(parsed.habits[1].reminderTimeMin)
+        assertEquals(listOf(4, 1, 1), parsed.logs.map { it.value })
+        assertEquals("Read four minutes", parsed.logs.first().note)
+        assertEquals(1, parsed.skippedRows)
+        val first = TickTickHabitImporter.plan(parsed, emptyList(), emptyList(), 100)
+        val second = TickTickHabitImporter.plan(parsed, first.habits, first.logs, 200)
+        assertEquals(TickTickHabitImporter.ImportResult(0, 0, 0, 1), second.result)
+        assertTrue(second.habits.isEmpty())
+        assertTrue(second.logs.isEmpty())
+    }
+
     @Test fun supportsSharedAndRichInlineStringsAndReorderedHeaders() {
         val shared = "<sst><si><r><t>Basic Information\nHabit </t></r><r><t>Name: Shared\nGoal: 3 Count/day</t></r></si>" +
             "<si><t>2026-02-02</t></si></sst>"

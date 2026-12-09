@@ -133,7 +133,7 @@ class SettingsActivity : SahlActivity() {
             openDocument(REQ_TICKTICK_CSV, arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
         })
         dataCard.addView(actionItem(R.drawable.ic_upload, R.string.import_ticktick_habits, R.string.import_ticktick_habits_desc) {
-            openDocument(REQ_TICKTICK_HABITS, arrayOf(TickTickHabitImporter.MIME))
+            openDocument(REQ_TICKTICK_HABITS, arrayOf(TickTickHabitImporter.MIME, "application/octet-stream", "application/zip"))
         })
         dataCard.addView(View(this).apply { setBackgroundColor(p.ring) }, SahlUi.lp(MATCH_PARENT, dp(1), start = dp(10), end = dp(10)))
         dataCard.addView(actionItem(R.drawable.ic_backup, R.string.export_backup, R.string.export_backup_desc) {
