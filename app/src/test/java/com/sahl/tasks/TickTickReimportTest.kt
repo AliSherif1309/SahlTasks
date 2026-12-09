@@ -18,7 +18,7 @@ class TickTickReimportTest {
     private val csv = "List Name,Title,Due Date,Repeat,taskId,Content\nWork,Review,2027-01-31,FREQ=MONTHLY;BYMONTHDAY=31,review,Notes"
 
     @Before fun setup() {
-        val app = RuntimeEnvironment.getApplication<Application>()
+        val app = RuntimeEnvironment.getApplication()
         app.deleteDatabase(TaskDb.NAME)
         db = TaskDb(app)
     }
