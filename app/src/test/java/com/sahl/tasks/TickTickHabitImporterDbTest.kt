@@ -9,6 +9,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
+import java.util.zip.ZipException
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
@@ -87,7 +88,9 @@ Reminder: 05:00</t></is></c></row>
             assertEquals(100L, db.habits().single().updatedAt)
             assertEquals(1, db.tasks().size)
             assertEquals(1, db.habitLogs().size)
-            try { TickTickHabitImporter.import(byteArrayOf(1).inputStream(), db, 300); fail() } catch (_: IllegalStateException) { }
+            assertThrows(ZipException::class.java) {
+                TickTickHabitImporter.import(byteArrayOf(1).inputStream(), db, 300)
+            }
             assertEquals(habit, db.habits().single())
         }
     }
