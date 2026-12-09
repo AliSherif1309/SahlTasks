@@ -27,6 +27,8 @@ jobs:
       - name: Verify Thmanyah packaging script
         run: python3 -m unittest discover -s tools -p 'test_prepare_thmanyah.py'
       - name: Run unit tests, Robolectric smoke tests, lint & debug APK
+        env:
+          ROBOLECTRIC_REPO_URL: https://maven-central.storage-download.googleapis.com/maven2
         run: |
           set -o pipefail
           bash gradlew testDebugUnitTest lintDebug assembleDebug --continue --no-daemon 2>&1 | tee gradle.log || {
