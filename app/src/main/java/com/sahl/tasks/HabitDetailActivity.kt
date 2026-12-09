@@ -215,11 +215,11 @@ class HabitDetailActivity : SahlActivity() {
             HabitEngine.calendar(h, logs, month.year, month.monthValue, today).forEach { week ->
                 grid.addView(habitRow().apply {
                     week.forEach { cell ->
-                        val tile = cell?.let {
-                            val highlight = it.date == today
-                            val (fill, border) = dayColors(it.status)
-                            SahlUi.label(this@HabitDetailActivity, habitNumber(it.date.dayOfMonth), p, 15f,
-                                bold = highlight || it.status == HabitDayStatus.DONE,
+                        val tile = cell?.let { day ->
+                            val highlight = day.date == today
+                            val (fill, border) = dayColors(day.status)
+                            SahlUi.label(this@HabitDetailActivity, habitNumber(day.date.dayOfMonth), p, 15f,
+                                bold = highlight || day.status == HabitDayStatus.DONE,
                                 color = if (border == Color.TRANSPARENT && !highlight) p.muted else p.ink).apply {
                                 gravity = Gravity.CENTER
                                 textAlignment = View.TEXT_ALIGNMENT_CENTER
@@ -230,10 +230,10 @@ class HabitDetailActivity : SahlActivity() {
                                     SahlUi.shape(p.surface, dp(12), dp(1), p.ink), tileBackground
                                 )).apply { setLayerInset(1, dp(3), dp(3), dp(3), dp(3)) } else tileBackground
                                 contentDescription = getString(R.string.hd_day_status,
-                                    Fmt.date(this@HabitDetailActivity, it.date.toEpochDay()), getString(statusLabel(it.status)))
-                                if (it.date <= today) {
+                                    Fmt.date(this@HabitDetailActivity, day.date.toEpochDay()), getString(statusLabel(day.status)))
+                                if (day.date <= today) {
                                     isFocusable = true
-                                    setOnClickListener { checkIn(h, logs, it.date) }
+                                    setOnClickListener { checkIn(h, logs, day.date) }
                                 }
                             }
                         }
