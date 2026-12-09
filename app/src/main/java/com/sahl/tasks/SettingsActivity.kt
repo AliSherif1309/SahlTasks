@@ -13,6 +13,8 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 
@@ -154,7 +156,8 @@ class SettingsActivity : SahlActivity() {
         dataCard.addView(actionItem(R.drawable.ic_restore, R.string.import_backup, R.string.import_backup_desc) {
             openDocument(REQ_IMPORT_BACKUP, arrayOf("application/json", "text/plain", "*/*"))
         })
-        body.addView(dataCard, SahlUi.lp())
+        body.addView(dataCard, SahlUi.lp(bottom = dp(16)))
+        body.addView(unionCard(), SahlUi.lp())
 
         scroll.addView(body)
         root.addView(scroll, SahlUi.lp(MATCH_PARENT, 0, 1f))
@@ -183,6 +186,48 @@ class SettingsActivity : SahlActivity() {
         }
     }
 
+    private fun unionCard(): LinearLayout {
+        val card = SahlUi.card(this, p)
+        card.addView(SahlUi.label(this, getString(R.string.union_title), p, 17f, bold = true),
+            SahlUi.lp(bottom = dp(10)))
+        val apps = runCatching { SahlUnionDiscovery.discoverInstalledSahlApps(this) }.getOrDefault(emptyList())
+        if (apps.isEmpty()) {
+            card.addView(SahlUi.label(this, getString(R.string.union_empty), p, 13f, color = p.muted))
+            return card
+        }
+        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        apps.forEach { app ->
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                minimumWidth = dp(76)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                background = SahlUi.ripple(SahlUi.shape(p.bg, dp(12), dp(1), p.ring), p.green, dp(12))
+                isClickable = true
+                isFocusable = true
+                contentDescription = app.label
+                setOnClickListener {
+                    if (!SahlUnionDiscovery.launch(this@SettingsActivity, app.packageName))
+                        Toast.makeText(this@SettingsActivity, R.string.union_launch_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
+            tile.addView(ImageView(this).apply {
+                setImageDrawable(app.icon)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, SahlUi.lp(dp(44), dp(44)))
+            tile.addView(SahlUi.label(this, app.label, p, 13f, bold = true).apply {
+                gravity = Gravity.CENTER
+                setSingleLine(true)
+            }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, top = dp(5)))
+            row.addView(tile, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(8)))
+        }
+        scroll.addView(row)
+        card.addView(scroll, SahlUi.lp())
+        return card
+    }
+
     private fun briefingCard(): LinearLayout {
         val card = SahlUi.card(this, p, padDp = 8)
         fun render() {
@@ -206,9 +251,6 @@ class SettingsActivity : SahlActivity() {
                 R.drawable.ic_time, showTitles) {
                 MorningBriefingScheduler.setShowOverdueTitlesInBriefing(this, !showTitles)
                 render()
-            }.apply {
-                isEnabled = enabled
-                alpha = if (enabled) 1f else 0.5f
             })
             card.addView(SahlUi.chip(this, getString(R.string.briefing_preview), 0, p, selected = true) {
                 if (!NotificationHelper.requestPermission(this, REQ_BRIEFING_PREVIEW)) previewBriefing()

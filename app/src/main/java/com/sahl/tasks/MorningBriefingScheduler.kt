@@ -114,14 +114,8 @@ internal object MorningBriefingScheduler {
             .setAction(MainActivity.ACTION_OPEN_TODAY)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val lines = NotificationHelper.briefingLines(localized, summary, showOverdueTitlesInBriefing(context))
-        val style = Notification.InboxStyle().setSummaryText(lines.last())
-        lines.dropLast(1).forEach { style.addLine(it) }
-        val notification = Notification.Builder(localized, NotificationHelper.BRIEFING_CHANNEL)
-            .setSmallIcon(R.drawable.ic_sahl_mono)
-            .setContentTitle(title)
-            .setContentText(localized.getString(R.string.briefing_tasks_count, Fmt.number(localized, summary.todayCount)))
-            .setStyle(style)
+        val notification = NotificationHelper.briefing(localized, Notification.Builder(localized, NotificationHelper.BRIEFING_CHANNEL),
+            title, summary, showOverdueTitlesInBriefing(context))
             .setContentIntent(open)
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)

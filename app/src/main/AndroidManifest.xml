@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <queries>
+        <intent><action android:name="com.sahl.action.UNION_APP" /></intent>
+        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
         <provider android:authorities="com.sahl.adhan.union" />
     </queries>
 
@@ -32,6 +34,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="com.sahl.action.UNION_APP" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data android:name="com.sahl.union.short_label" android:resource="@string/union_short_label" />
+            <meta-data android:name="com.sahl.union.order" android:value="60" />
         </activity>
         <activity android:name=".HabitDetailActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity

@@ -370,4 +370,9 @@
     <string name="focus_break_finished">انتهت الاستراحة</string>
     <string name="focus_finished">اكتملت جلسة التركيز</string>
     <string name="focus_error">تعذّر تحديث المؤقت</string>
+    <string name="union_short_label">المهام</string>
+    <string name="union_title">اتحاد سهل</string>
+    <string name="union_empty">لا توجد تطبيقات سهل أخرى مثبتة</string>
+    <string name="union_launch_failed">تعذر فتح التطبيق</string>
+    <string name="briefing_more">+%1$s أخرى</string>
 </resources>

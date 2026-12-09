@@ -1,0 +1,164 @@
+{
+  "SahlPhone": {
+    "packageNames": [
+      "com.sahl.phone",
+      "com.aly.sahlphone"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlPhone",
+    "labelEn": "Phone",
+    "labelAr": "الهاتف",
+    "order": 10
+  },
+  "SahlContacts": {
+    "packageNames": [
+      "com.sahl.contacts",
+      "com.aly.sahlcontacts"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlContacts",
+    "labelEn": "Contacts",
+    "labelAr": "الجهات",
+    "order": 20
+  },
+  "SahlMessages": {
+    "packageNames": [
+      "com.sahl.messages",
+      "com.aly.sahlmessages"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlMessages",
+    "labelEn": "Messages",
+    "labelAr": "الرسائل",
+    "order": 30
+  },
+  "SahlCamera": {
+    "packageNames": [
+      "com.sahl.camera",
+      "com.aly.sahlcamera"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlCamera",
+    "labelEn": "Camera",
+    "labelAr": "الكاميرا",
+    "order": 40
+  },
+  "SahlGallery": {
+    "packageNames": [
+      "com.sahl.gallery",
+      "com.aly.sahlgallery"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlGallery",
+    "labelEn": "Gallery",
+    "labelAr": "المعرض",
+    "order": 50
+  },
+  "SahlAdhan": {
+    "packageNames": [
+      "com.sahl.adhan",
+      "com.aly.sahladhan"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlAdhan",
+    "labelEn": "Adhan",
+    "labelAr": "الأذان",
+    "order": 60
+  },
+  "SahlTasks": {
+    "packageNames": [
+      "com.sahl.tasks",
+      "com.aly.sahltasks"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlTasks",
+    "labelEn": "Tasks",
+    "labelAr": "المهام",
+    "order": 70
+  },
+  "SahlVoice": {
+    "packageNames": [
+      "com.sahl.voice",
+      "com.aly.sahlvoice"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlVoice",
+    "labelEn": "Voice",
+    "labelAr": "الصوت",
+    "order": 80
+  },
+  "SahlTools": {
+    "packageNames": [
+      "com.sahl.tools",
+      "com.aly.sahltools"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlTools",
+    "labelEn": "Tools",
+    "labelAr": "الأدوات",
+    "order": 90
+  },
+  "SahlPDF": {
+    "packageNames": [
+      "com.sahl.pdf",
+      "com.aly.sahlpdf"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlPDF",
+    "labelEn": "PDF",
+    "labelAr": "المستندات",
+    "order": 100
+  },
+  "SahlFiles": {
+    "packageNames": [
+      "com.sahl.files",
+      "com.aly.sahlfiles"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlFiles",
+    "labelEn": "Files",
+    "labelAr": "الملفات",
+    "order": 110
+  },
+  "SahlQuran": {
+    "packageNames": [
+      "com.sahl.quran",
+      "com.aly.sahlquran"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlTV-Launcher",
+    "labelEn": "Quran",
+    "labelAr": "القرآن",
+    "order": 120
+  },
+  "SahlTimer": {
+    "packageNames": [
+      "com.sahl.timer",
+      "com.aly.sahltimer",
+      "com.aly.sahl.timer"
+    ],
+    "repo": "https://github.com/AliSherif1309/Sahl-Floating-Timer",
+    "labelEn": "Timer",
+    "labelAr": "المؤقت",
+    "order": 130
+  },
+  "SahlQibla": {
+    "packageNames": [
+      "com.sahl.qibla",
+      "com.aly.sahlqibla",
+      "com.aly.trueqibla"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlQibla",
+    "labelEn": "Qibla",
+    "labelAr": "القبلة",
+    "order": 140
+  },
+  "SahlSync": {
+    "packageNames": [
+      "com.sahl.sync",
+      "com.aly.sahlsync"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlSync",
+    "labelEn": "Sync",
+    "labelAr": "المزامنة",
+    "order": 150
+  },
+  "SahlHome": {
+    "packageNames": [
+      "com.sahl.home",
+      "com.aly.sahlhome"
+    ],
+    "repo": "https://github.com/AliSherif1309/SahlHome",
+    "labelEn": "Theme",
+    "labelAr": "الثيم",
+    "order": 160
+  }
+}
