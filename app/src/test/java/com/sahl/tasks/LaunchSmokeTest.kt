@@ -373,8 +373,12 @@ class LaunchSmokeTest {
             tasks.forEach { db.upsert(it) }
             val ctrl = Robolectric.buildActivity(MainActivity::class.java).setup()
             drainRepository(); drainRepository()
+            val list = descendants(ctrl.get().window.decorView).filterIsInstance<android.widget.ListView>().single()
+            val adapter = list.adapter
             for (task in tasks) {
-                val icon = descendants(ctrl.get().window.decorView).single { it.tag == "task_repeat:${task.id}" }
+                val position = (0 until adapter.count).single { (adapter.getItem(it) as Task).id == task.id }
+                val card = adapter.getView(position, null, list)
+                val icon = descendants(card).single { it.tag == "task_repeat:${task.id}" }
                 assertTrue(icon is android.widget.ImageView)
                 assertNotNull((icon as android.widget.ImageView).drawable)
                 assertEquals(ctrl.get().getString(R.string.recurrence), icon.contentDescription)

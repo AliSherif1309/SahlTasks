@@ -8,6 +8,8 @@ import java.time.ZoneOffset
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [30], manifest = org.robolectric.annotation.Config.NONE, application = android.app.Application::class)
 class TickTickHabitImporterTest {
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;")
     private fun cell(ref: String, value: String, type: String = "inlineStr") =
