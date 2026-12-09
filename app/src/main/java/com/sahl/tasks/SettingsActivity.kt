@@ -24,6 +24,7 @@ class SettingsActivity : SahlActivity() {
         private const val REQ_TICKTICK_CSV = 102
         private const val REQ_EXPORT_BACKUP = 103
         private const val REQ_IMPORT_BACKUP = 104
+        private const val REQ_TICKTICK_HABITS = 105
     }
 
     private lateinit var updates: AppUpdates
@@ -130,6 +131,9 @@ class SettingsActivity : SahlActivity() {
         val dataCard = SahlUi.card(this, p, padDp = 8)
         dataCard.addView(actionItem(R.drawable.ic_upload, R.string.import_ticktick, R.string.import_ticktick_desc) {
             openDocument(REQ_TICKTICK_CSV, arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
+        })
+        dataCard.addView(actionItem(R.drawable.ic_upload, R.string.import_ticktick_habits, R.string.import_ticktick_habits_desc) {
+            openDocument(REQ_TICKTICK_HABITS, arrayOf(TickTickHabitImporter.MIME))
         })
         dataCard.addView(View(this).apply { setBackgroundColor(p.ring) }, SahlUi.lp(MATCH_PARENT, dp(1), start = dp(10), end = dp(10)))
         dataCard.addView(actionItem(R.drawable.ic_backup, R.string.export_backup, R.string.export_backup_desc) {
@@ -304,6 +308,7 @@ class SettingsActivity : SahlActivity() {
                 }
             }
             REQ_TICKTICK_CSV -> importTickTick(uri)
+            REQ_TICKTICK_HABITS -> importTickTickHabits(uri)
             REQ_EXPORT_BACKUP -> exportBackup(uri)
             REQ_IMPORT_BACKUP -> prepareImportBackup(uri)
         }
@@ -330,6 +335,34 @@ class SettingsActivity : SahlActivity() {
         }, { err ->
             SahlUi.dialog(this, getString(R.string.import_ticktick),
                 getString(R.string.import_ticktick_failed, err.message ?: ""))
+        })
+    }
+
+    private var importingHabits = false
+
+    private fun importTickTickHabits(uri: Uri) {
+        if (importingHabits) return
+        importingHabits = true
+        val progress = SahlUi.dialog(this, getString(R.string.import_ticktick_habits),
+            getString(R.string.import_ticktick_habits_busy), actions = emptyList()).apply { setCancelable(false) }
+        repo.io({ db ->
+            val result = contentResolver.openInputStream(uri)?.use {
+                TickTickHabitImporter.import(it, db, repo.stamp())
+            } ?: throw IllegalStateException("Cannot open workbook")
+            repo.refreshSurfaces(db)
+            result
+        }, { result ->
+            importingHabits = false
+            progress.dismiss()
+            sync.scheduleExport()
+            if (!isFinishing && !isDestroyed) SahlUi.dialog(this, getString(R.string.import_ticktick_habits),
+                getString(R.string.import_ticktick_habits_done, result.habitsCreated, result.habitsUpdated,
+                    result.logsImported, result.skippedRows))
+        }, {
+            importingHabits = false
+            progress.dismiss()
+            if (!isFinishing && !isDestroyed) SahlUi.dialog(this, getString(R.string.import_ticktick_habits),
+                getString(R.string.import_ticktick_habits_failed))
         })
     }
 

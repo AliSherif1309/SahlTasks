@@ -1,0 +1,170 @@
+package com.sahl.tasks
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+class TickTickHabitImporterTest {
+    private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;")
+    private fun cell(ref: String, value: String, type: String = "inlineStr") =
+        if (type == "inlineStr") "<c r=\"$ref\" t=\"inlineStr\"><is><t>${esc(value)}</t></is></c>"
+        else "<c r=\"$ref\" t=\"$type\"><v>${esc(value)}</v></c>"
+    private fun sheet(meta: String = "Habit Name: Read\nGoal: 10 Minute/day\nFrequency: every Tuesday, Friday\nReminder: 05:00 19:00",
+                      rows: String = "", headers: String = "", date: String = "Date:2026-01-01~2026-12-31") =
+        "<worksheet><sheetData><row r=\"1\">${cell("A1", "Basic Information\n$meta")}</row>" +
+            "<row r=\"2\">${cell("A2", date)}</row><row r=\"3\">$headers</row>$rows</sheetData></worksheet>"
+    private fun row(day: String, count: String = "", status: String = "Completed", note: String = "", r: Int = 4) =
+        "<row r=\"$r\">${cell("A$r", day)}${cell("C$r", status)}${cell("D$r", count, "n")}${cell("F$r", note)}</row>"
+    private fun zip(entries: List<Pair<String, String>>): ByteArray = ByteArrayOutputStream().also { out ->
+        ZipOutputStream(out).use { z -> entries.forEach { (name, content) ->
+            z.putNextEntry(ZipEntry(name)); z.write(content.toByteArray()); z.closeEntry()
+        } }
+    }.toByteArray()
+    private fun workbook(sheets: List<Pair<String, String>>, extra: List<Pair<String, String>> = emptyList()): ByteArray {
+        val book = "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>" +
+            sheets.mapIndexed { i, s -> "<sheet name=\"${esc(s.first)}\" r:id=\"r${i + 1}\"/>" }.joinToString("") + "</sheets></workbook>"
+        val rels = "<Relationships>" + sheets.indices.joinToString("") { i ->
+            "<Relationship Id=\"r${i + 1}\" Target=\"worksheets/sheet${i + 1}.xml\"/>"
+        } + "</Relationships>"
+        // ZIP entry order deliberately differs from workbook order.
+        return zip(listOf("xl/workbook.xml" to book, "xl/_rels/workbook.xml.rels" to rels) +
+            sheets.mapIndexed { i, s -> "xl/worksheets/sheet${i + 1}.xml" to s.second }.reversed() + extra)
+    }
+    private fun parse(bytes: ByteArray) = TickTickHabitImporter.parse(bytes.inputStream(), 42L, ZoneOffset.UTC)
+    private fun reject(bytes: ByteArray) {
+        try { parse(bytes); fail("Expected invalid workbook to be rejected") } catch (_: IllegalArgumentException) {
+        } catch (_: IllegalStateException) { } catch (_: org.xml.sax.SAXException) { }
+    }
+
+    @Test fun importsMetadataSparseLogsAndWorkbookOrder() {
+        val parsed = parse(workbook(listOf(
+            "Sheet 1" to sheet("Habit Name: قراءة\nQuote: Keep: going\nGoal: 10 Minute/day\nHabit Status: archived\nFrequency: every Tuesday, Friday\nReminder: 05:00 19:00",
+                row("2026-01-03", note = "ملاحظة\nثانية") + row("2026-01-04", "4", "In Progress", r = 5)),
+            "Sheet 2" to sheet("Goal: 1 Count/day\nFrequency: daily\nReminder:")
+        )))
+        assertEquals(listOf("قراءة", "Sheet 2"), parsed.habits.map { it.name })
+        val h = parsed.habits.first()
+        assertEquals("Keep: going", h.notes)
+        assertEquals(HabitGoal.COUNT, h.goalType)
+        assertEquals(10, h.targetCount)
+        assertEquals("Minute", h.unitLabel)
+        assertEquals(HabitFrequency.WEEKDAYS, h.frequencyType)
+        assertEquals("2,5", h.weekdaysCsv)
+        assertEquals(300, h.reminderTimeMin)
+        assertTrue(h.isArchived)
+        assertEquals(LocalDate.of(2026, 1, 1).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli(), h.createdAt)
+        assertEquals(listOf(10, 4), parsed.logs.map { it.value })
+        assertEquals("ملاحظة\nثانية", parsed.logs.first().note)
+        assertEquals(LocalDate.of(2026, 1, 3).toEpochDay(), parsed.logs.first().epochDay)
+        assertEquals(HabitGoal.CHECK, parsed.habits[1].goalType)
+        assertNull(parsed.habits[1].reminderTimeMin)
+    }
+
+    @Test fun supportsSharedAndRichInlineStringsAndReorderedHeaders() {
+        val shared = "<sst><si><r><t>Basic Information\nHabit </t></r><r><t>Name: Shared\nGoal: 3 Count/day</t></r></si>" +
+            "<si><t>2026-02-02</t></si></sst>"
+        val xml = "<worksheet><sheetData><row r=\"1\">${cell("A1", "0", "s")}</row>" +
+            "<row r=\"3\">${cell("F3", "Date")}${cell("A3", "Habit Log")}${cell("E3", "Total check-ins")}${cell("B3", "Status")}</row>" +
+            "<row r=\"4\">${cell("F4", "1", "s")}${cell("B4", "completed")}${cell("E4", "2", "n")}" +
+            "<c r=\"A4\" t=\"inlineStr\"><is><r><t>one </t></r><r><t>two</t></r></is></c></row></sheetData></worksheet>"
+        val result = parse(workbook(listOf("Fallback" to xml), listOf("xl/sharedStrings.xml" to shared)))
+        assertEquals("Shared", result.habits.single().name)
+        assertEquals(3, result.habits.single().targetCount)
+        assertEquals("", result.habits.single().unitLabel)
+        assertEquals("one two", result.logs.single().note)
+        assertEquals(2, result.logs.single().value)
+    }
+
+    @Test fun mapsGoalsFrequenciesAndFirstValidReminder() {
+        val cases = listOf(
+            "Goal: 1 Count/day\nFrequency: every day" to (HabitFrequency.DAILY to 1),
+            "Goal: 1 Page/day\nFrequency: every Saturday" to (HabitFrequency.WEEKDAYS to 1),
+            "Goal: 3 Count/day\nFrequency: 3 days per week" to (HabitFrequency.WEEKLY_TARGET to 3),
+            "Goal: 1/day\nFrequency: 4 times a week" to (HabitFrequency.WEEKLY_TARGET to 4),
+            "Goal: 0 Count/day\nFrequency: 2/week" to (HabitFrequency.WEEKLY_TARGET to 2)
+        )
+        cases.forEach { (meta, expected) ->
+            val h = parse(workbook(listOf("Habit" to sheet(meta + "\nReminder: 25:30 09:75 06:15 12:00", date = "Date:bad~bad")))).habits.single()
+            assertEquals(expected.first, h.frequencyType)
+            assertEquals(expected.second, h.weeklyTarget)
+            assertEquals(375, h.reminderTimeMin)
+            assertEquals(42L, h.createdAt)
+            if (meta.contains("Page")) { assertEquals(HabitGoal.COUNT, h.goalType); assertEquals("Page", h.unitLabel); assertEquals("6", h.weekdaysCsv) }
+            if (meta.contains("0 Count")) { assertEquals(HabitGoal.CHECK, h.goalType); assertEquals(1, h.targetCount) }
+        }
+    }
+
+    @Test fun skipsInvalidDatesZeroNegativeAndMalformedCounts() {
+        val rows = row("2026-02-30", "1") + row("bad", "1", r = 5) +
+            row("2026-02-01", "0", "Not completed", r = 6) + row("2026-02-02", "-2", "Missed", r = 7) +
+            row("2026-02-03", "", "Missed", r = 8) + row("2026-02-04", "oops", r = 9) +
+            row("2026-02-05", "99999999999", r = 10) + row("2026-02-06", "2", "Partial", r = 11)
+        val parsed = parse(workbook(listOf("Read" to sheet(rows = rows))))
+        assertEquals(7, parsed.skippedRows)
+        assertEquals(2, parsed.logs.single().value)
+        assertEquals("", parsed.logs.single().note)
+    }
+
+    @Test fun reimportIsIdempotentAndMatchesNamesWithoutResurrectingHabits() {
+        val source = parse(workbook(listOf("Read" to sheet(rows = row("2026-01-04", "3")))))
+        val deleted = Habit("deleted", "Read", deletedAt = 10)
+        val first = TickTickHabitImporter.plan(source, listOf(deleted), emptyList(), 100)
+        assertEquals(TickTickHabitImporter.ImportResult(1, 0, 1, 0), first.result)
+        assertNotEquals("deleted", first.habits.single().id)
+        val existing = first.habits.single().copy(name = "  READ  ", colorHex = "#123456", prayerAnchor = "fajr", sortOrder = 99)
+        val second = TickTickHabitImporter.plan(source, listOf(existing), first.logs, 200)
+        assertEquals(TickTickHabitImporter.ImportResult(0, 1, 0, 0), second.result)
+        assertEquals(existing.id, second.habits.single().id)
+        assertEquals("#123456", second.habits.single().colorHex)
+        assertEquals("fajr", second.habits.single().prayerAnchor)
+        assertEquals(99L, second.habits.single().sortOrder)
+        val third = TickTickHabitImporter.plan(source, second.habits, first.logs, 300)
+        assertEquals(TickTickHabitImporter.ImportResult(0, 0, 0, 0), third.result)
+        assertTrue(third.habits.isEmpty()); assertTrue(third.logs.isEmpty())
+    }
+
+    @Test fun duplicateNamesAndDaysCoalesceAndArchivedMetadataUpdates() {
+        val source = parse(workbook(listOf(
+            "One" to sheet(rows = row("2026-01-04", "1")),
+            "Two" to sheet("Habit Name: Read\nGoal: 3 Count/day\nHabit Status: ARCHIVED", rows = row("2026-01-04", "2"))
+        )))
+        val first = TickTickHabitImporter.plan(source, emptyList(), emptyList(), 100)
+        assertEquals(1, first.result.habitsCreated)
+        assertEquals(0, first.result.habitsUpdated)
+        assertEquals(1, first.result.logsImported)
+        assertTrue(first.habits.single().isArchived)
+        assertEquals(2, first.logs.single().value)
+        val tombstone = first.logs.single().copy(deletedAt = 101)
+        val next = TickTickHabitImporter.plan(source.copy(habits = listOf(source.habits.last()), logs = listOf(source.logs.last())), first.habits, listOf(tombstone), 200)
+        assertEquals(1, next.result.logsImported)
+        assertEquals(0L, next.logs.single().deletedAt)
+    }
+
+    @Test fun rejectsMalformedXmlDtdBadIndicesAndMissingParts() {
+        reject(byteArrayOf(1, 2, 3))
+        reject(workbook(listOf("Read" to "<worksheet>")))
+        reject(workbook(listOf("Read" to "<!DOCTYPE worksheet [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><worksheet>&x;</worksheet>")))
+        reject(workbook(listOf("Read" to "<worksheet><row r=\"1\">${cell("A1", "99", "s")}</row></worksheet>")))
+        reject(workbook(listOf("Read" to sheet()), listOf("xl/sharedStrings.xml" to "<sst>")))
+        reject(workbook(listOf("Read" to "<worksheet><row r=\"1\">${cell("A1", "Not a habit")}</row></worksheet>")))
+        reject(zip(listOf("xl/workbook.xml" to "<workbook/>")))
+        reject(zip(listOf("../bad" to "ignored")))
+    }
+
+    @Test fun boundsEntryCountAndUncompressedBytesIncludingIgnoredEntries() {
+        reject(workbook(listOf("Read" to sheet()), (1..TickTickHabitImporter.MAX_ENTRIES).map { "ignored$it" to "" }))
+        reject(workbook(listOf("Read" to sheet()), listOf("ignored" to "a".repeat(TickTickHabitImporter.MAX_BYTES))))
+    }
+
+    @Test fun rejectsExternalAndTraversalWorksheetTargets() {
+        val book = "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheet name=\"Read\" r:id=\"r1\"/></workbook>"
+        listOf("<Relationship Id=\"r1\" Target=\"https://example.com/sheet.xml\" TargetMode=\"External\"/>",
+            "<Relationship Id=\"r1\" Target=\"../sheet.xml\"/>").forEach { rel ->
+            reject(zip(listOf("xl/workbook.xml" to book, "xl/_rels/workbook.xml.rels" to "<Relationships>$rel</Relationships>")))
+        }
+    }
+}

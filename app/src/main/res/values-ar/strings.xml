@@ -261,4 +261,9 @@
     <string name="habit_reminder_body">حان وقت عادتك</string>
     <string name="habit_reminder_count">الهدف: %1$d</string>
     <string name="habit_log_done">تسجيل الإنجاز</string>
+    <string name="import_ticktick_habits">استيراد عادات TickTick (.xlsx)</string>
+    <string name="import_ticktick_habits_desc">استيراد العادات والتذكيرات والسجلات اليومية. إعادة الاستيراد تحدّث الأسماء والتواريخ المتطابقة.</string>
+    <string name="import_ticktick_habits_busy">جارٍ استيراد العادات…</string>
+    <string name="import_ticktick_habits_done">تم إنشاء %1$d عادة وتحديث %2$d عادة واستيراد %3$d سجل. تم تخطي %4$d صف.</string>
+    <string name="import_ticktick_habits_failed">تعذّر استيراد العادات. اختر ملف تصدير عادات TickTick صالحًا بصيغة .xlsx (حتى ٢٠ ميغابايت بعد فك الضغط).</string>
 </resources>
