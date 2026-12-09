@@ -216,7 +216,10 @@ object TickTickHabitImporter {
         var elements = 0
         while (true) {
             when (parser.nextToken()) {
-                XmlPullParser.END_DOCUMENT -> return
+                XmlPullParser.END_DOCUMENT -> {
+                    require(depth == 0 && elements > 0) { "Incomplete XML document" }
+                    return
+                }
                 XmlPullParser.DOCDECL -> error("DTD forbidden")
                 XmlPullParser.START_TAG -> {
                     require(++depth <= 64 && ++elements <= 500_000) { "XML too complex" }
