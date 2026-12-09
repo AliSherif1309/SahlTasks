@@ -229,6 +229,7 @@ class LaunchSmokeTest {
             assertTrue(timePicker is android.app.TimePickerDialog)
             (timePicker as android.app.TimePickerDialog).updateTime(10, 30)
             assertTrue(timePicker.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick())
+            shadowOf(Looper.getMainLooper()).idle()
             assertEquals(1, descendants(sheetRoot).count { it.tag == "habit_reminder_chip" })
             sheet.dismiss()
             ctrl.pause().stop().destroy()
