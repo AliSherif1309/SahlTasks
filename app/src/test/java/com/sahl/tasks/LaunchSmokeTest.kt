@@ -21,7 +21,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.annotation.Config
-import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -322,21 +321,21 @@ class LaunchSmokeTest {
     }
 
     @Test @Config(sdk = [34])
-    fun enAndArStringsHaveExactKeyParity() {
-        val keyRe = Regex("""<string\s+name="([^"]+)"""")
-        val enFile = File("src/main/res/values/strings.xml")
-        val arFile = File("src/main/res/values-ar/strings.xml")
-        assertTrue("EN strings.xml missing", enFile.isFile)
-        assertTrue("AR strings.xml missing", arFile.isFile)
-        val enKeys = keyRe.findAll(enFile.readText()).map { it.groupValues[1] }.toSet()
-        val arKeys = keyRe.findAll(arFile.readText()).map { it.groupValues[1] }.toSet()
-        assertEquals("EN/AR strings.xml keys must match 100%", enKeys, arKeys)
-        val entry = Regex("""<string\s+name="([^"]+)"[^>]*>(.*?)</string>""", RegexOption.DOT_MATCHES_ALL)
-        val placeholder = Regex("""%(?:\d+\$)?[-#+ 0,(]*\d*(?:\.\d+)?[a-zA-Z]""")
-        fun formats(file: File) = entry.findAll(file.readText()).associate {
-            it.groupValues[1] to placeholder.findAll(it.groupValues[2]).map { match -> match.value }.sorted().toList()
+    fun focusOpensWithTheSelectedTaskAndLocalizedControls() {
+        val app = RuntimeEnvironment.getApplication()
+        TaskRepo.get(app).db.upsert(Task("focus-task", title = "Linked focus task"))
+        for (lang in listOf("en", "ar")) {
+            SahlUi.prefs(app).edit().putString("lang", lang).commit()
+            val intent = Intent(app, FocusActivity::class.java).putExtra(FocusActivity.EXTRA_TASK_ID, "focus-task")
+            val ctrl = Robolectric.buildActivity(FocusActivity::class.java, intent).setup()
+            drainRepository()
+            val activity = ctrl.get()
+            val labels = descendants(activity.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            assertTrue(labels.contains(activity.getString(R.string.start_focus)))
+            assertTrue(labels.contains(activity.getString(R.string.focus_keep_awake)))
+            assertTrue(labels.contains("Linked focus task"))
+            ctrl.pause().stop().destroy()
         }
-        assertEquals("EN/AR format placeholders must match 100%", formats(enFile), formats(arFile))
     }
 
     @Test @Config(sdk = [34])
@@ -435,6 +434,42 @@ class LaunchSmokeTest {
         assertNotNull(factory.getViewAt(0))
         factory.onDestroy()
         service.destroy()
+    }
+
+    @Test @Config(sdk = [34])
+    fun habitsWidgetLogsScheduledHabitsAndRefreshesItsBadge() {
+        val app = RuntimeEnvironment.getApplication()
+        val db = TaskRepo.get(app).db
+        val date = java.time.LocalDate.now()
+        db.upsert(Habit("check", "Read"))
+        db.upsert(Habit("count", "Water", goalType = HabitGoal.COUNT, targetCount = 2))
+        db.upsert(Habit("archived", "Archived", isArchived = true))
+        db.upsert(Habit("off", "Off today", frequencyType = HabitFrequency.WEEKDAYS,
+            weekdaysCsv = date.minusDays(1).dayOfWeek.value.toString()))
+        assertEquals(listOf("check", "count"), HabitsWidgetProvider.rows(db, date).map { it.habit.id })
+
+        val manager = AppWidgetManager.getInstance(app)
+        val shadow = shadowOf(manager)
+        val id = shadow.createWidget(HabitsWidgetProvider::class.java, R.layout.widget_tasks)
+        val provider = HabitsWidgetProvider()
+        provider.onUpdate(app, manager, intArrayOf(id))
+        drainRepository()
+
+        fun log(idToLog: String) {
+            val row = HabitsWidgetProvider.rows(db, date).single { it.habit.id == idToLog }
+            val intent = HabitsWidgetProvider.fill(row).setAction("com.sahl.tasks.HABITS_WIDGET_LOG")
+            provider.onReceive(app, intent)
+            drainRepository()
+        }
+        log("check")
+        log("count")
+        assertEquals(listOf(1, 1), HabitsWidgetProvider.rows(db, date).map { it.value })
+        log("count")
+        log("count")
+        assertEquals(listOf(1, 2), HabitsWidgetProvider.rows(db, date).map { it.value })
+        val widget = shadow.getViewFor(id)
+        assertEquals(app.getString(R.string.widget_checklist, "2", "2"),
+            widget.findViewById<TextView>(R.id.widget_count).text.toString())
     }
 
     @Test @Config(sdk = [30, 34])

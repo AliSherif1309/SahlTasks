@@ -2,6 +2,7 @@ package com.sahl.tasks
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -136,6 +137,17 @@ class TaskDetailActivity : SahlActivity() {
 
         reminderCard = SahlUi.card(this, p)
         body.addView(reminderCard, SahlUi.lp(bottom = dp(12)))
+
+        val focusCard = SahlUi.card(this, p, padDp = 4)
+        focusCard.addView(SahlUi.sheetRow(this, p, getString(R.string.start_focus), R.drawable.ic_focus_timer,
+            iconTint = p.green) {
+            val id = task?.id ?: return@sheetRow
+            flushTask {
+                if (!isFinishing && !isDestroyed) startActivity(Intent(this, FocusActivity::class.java)
+                    .putExtra(FocusActivity.EXTRA_TASK_ID, id))
+            }
+        })
+        body.addView(focusCard, SahlUi.lp(bottom = dp(12)))
 
         val templateCard = SahlUi.card(this, p, padDp = 4)
         templateCard.addView(SahlUi.sheetRow(this, p, getString(R.string.save_as_template), R.drawable.ic_template,

@@ -17,6 +17,13 @@ object TasksBackup {
     class BackupException(msg: String, cause: Throwable? = null) : Exception(msg, cause)
 
     fun export(snapshot: Snapshot): String = FolderSyncEngine.toJsonObject(snapshot).apply {
+        val tasks = getJSONArray("tasks")
+        snapshot.tasks.forEachIndexed { index, task -> tasks.getJSONObject(index).put("focusMinutes", task.focusMinutes) }
+        put("focusSessions", JSONArray().apply {
+            snapshot.focusSessions.forEach { session ->
+                put(JSONObject().put("id", session.id).put("epochDay", session.epochDay).put("minutes", session.minutes))
+            }
+        })
         put("taskTemplates", JSONArray().apply {
             snapshot.taskTemplates.forEach { template ->
                 put(JSONObject().apply {
@@ -55,6 +62,19 @@ object TasksBackup {
         }
     }
 
+    private fun readFocusSessions(document: JSONObject): List<FocusSessionLog> {
+        if (!document.has("focusSessions")) return emptyList()
+        val sessions = document.getJSONArray("focusSessions")
+        val ids = HashSet<String>()
+        return (0 until sessions.length()).map { index ->
+            val row = sessions.getJSONObject(index)
+            val id = row.getString("id")
+            val minutes = row.getInt("minutes")
+            require(id.isNotBlank() && ids.add(id) && minutes > 0)
+            FocusSessionLog(id, row.getLong("epochDay"), minutes)
+        }
+    }
+
     fun parse(text: String): Snapshot {
         if (text.isBlank()) throw BackupException("Empty file")
         val s = try { FolderSyncEngine.parseStrict(text) } catch (e: FolderSyncEngine.InvalidSnapshot) {
@@ -72,13 +92,24 @@ object TasksBackup {
         s.habitLogs.firstOrNull { it.deletedAt == 0L && it.habitId !in habitIds }?.let {
             throw BackupException("Habit log ${it.id} references a missing habit")
         }
+        val document = JSONObject(text)
         val templates = try {
-            readTemplates(JSONObject(text))
+            readTemplates(document)
         } catch (e: Exception) {
             throw BackupException("Invalid task templates", e)
         }
         if (templates.any { !ids.add(it.id) }) throw BackupException("Duplicate task template id")
-        return s.copy(taskTemplates = templates)
+        return try {
+            val tasks = document.getJSONArray("tasks")
+            val minutes = (0 until tasks.length()).associate { index ->
+                val task = tasks.getJSONObject(index)
+                task.getString("id") to task.optInt("focusMinutes").coerceAtLeast(0)
+            }
+            s.copy(tasks = s.tasks.map { it.copy(focusMinutes = minutes.getValue(it.id)) },
+                taskTemplates = templates, focusSessions = readFocusSessions(document))
+        } catch (e: Exception) {
+            throw BackupException("Invalid focus history", e)
+        }
     }
 
     data class Summary(val lists: Int, val tasks: Int, val checklistItems: Int)
@@ -107,6 +138,7 @@ object TasksBackup {
         val keepH = bh.map { it.id }.toSet(); val keepG = bg.map { it.id }.toSet()
         val th = current.habits.filter { it.id !in keepH && it.deletedAt == 0L }.map { it.copy(deletedAt = now, updatedAt = now) }
         val tg = current.habitLogs.filter { it.id !in keepG && it.deletedAt == 0L }.map { it.copy(deletedAt = now, updatedAt = now) }
-        return Snapshot(current.deviceId, now, bl + tl, bt + tt, bi + ti, habits = bh + th, habitLogs = bg + tg, taskTemplates = backup.taskTemplates)
+        return Snapshot(current.deviceId, now, bl + tl, bt + tt, bi + ti, habits = bh + th, habitLogs = bg + tg, taskTemplates = backup.taskTemplates,
+            focusSessions = backup.focusSessions)
     }
 }

@@ -402,6 +402,7 @@ class MainActivity : SahlActivity() {
         }
         if (intent?.getBooleanExtra(EXTRA_QUICK_ADD, false) != true) return
         intent.removeExtra(EXTRA_QUICK_ADD)
+        if (habitsActive) switchTab(false)
         setDrawer(false)
         toggleSearch(false)
         selectView(SmartView.TODAY, null)
@@ -592,6 +593,10 @@ class MainActivity : SahlActivity() {
             setDrawer(false)
             renderHeader()
             renderList()
+        })
+        drawerContent.addView(SahlUi.sheetRow(this, p, getString(R.string.focus_title), R.drawable.ic_focus_timer) {
+            setDrawer(false)
+            startActivity(Intent(this, FocusActivity::class.java))
         })
         addSmart(SmartView.COMPLETED, R.string.view_completed, R.drawable.ic_done_all)
         addSmart(SmartView.TRASH, R.string.view_trash, R.drawable.ic_delete)

@@ -64,33 +64,39 @@ class TasksWidgetProvider : AppWidgetProvider() {
 
         @Suppress("DEPRECATION") // RemoteViewsService supports the entire API 26–35 range.
         internal fun views(context: Context, widgetId: Int, count: Int): RemoteViews {
-            val p = SahlUi.palette(context)
             val quick = Intent(context, MainActivity::class.java)
                 .putExtra(MainActivity.EXTRA_QUICK_ADD, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val refresh = Intent(context, TasksWidgetProvider::class.java).setAction(REFRESH)
             val row = Intent(context, TasksWidgetClickActivity::class.java)
             val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-            return RemoteViews(context.packageName, R.layout.widget_tasks).apply {
-                setInt(R.id.widget_tasks_root, "setLayoutDirection", if (SahlUi.isArabic(context)) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR)
-                setInt(R.id.widget_tasks_root, "setBackgroundResource", if (p.dark) R.drawable.widget_tasks_bg_dark else R.drawable.widget_tasks_bg)
-                setTextViewText(R.id.widget_title, context.getString(R.string.today))
-                setTextViewText(R.id.widget_count, context.getString(R.string.widget_pending, Fmt.number(context, count)))
-                setTextViewText(R.id.widget_empty, context.getString(R.string.widget_empty))
-                setInt(R.id.widget_header, "setBackgroundColor", if (p.dark) SahlUi.EMERALD_DEEP else SahlUi.EMERALD)
-                setTextColor(R.id.widget_count, p.gold)
-                setInt(R.id.widget_refresh, "setColorFilter", p.gold)
-                setTextColor(R.id.widget_empty, p.muted)
+            return widgetCard(context, R.string.widget_today_tasks, R.string.widget_empty,
+                context.getString(R.string.widget_pending, Fmt.number(context, count))).apply {
                 setContentDescription(R.id.widget_add, context.getString(R.string.widget_quick_add))
-                setContentDescription(R.id.widget_refresh, context.getString(R.string.widget_refresh))
                 setOnClickPendingIntent(R.id.widget_add, PendingIntent.getActivity(context, widgetId, quick, PendingIntent.FLAG_IMMUTABLE))
                 setOnClickPendingIntent(R.id.widget_refresh, PendingIntent.getBroadcast(context, widgetId, refresh, PendingIntent.FLAG_IMMUTABLE))
                 setPendingIntentTemplate(R.id.widget_tasks_list, PendingIntent.getActivity(context, widgetId, row, mutable))
                 setRemoteAdapter(R.id.widget_tasks_list, Intent(context, TasksWidgetService::class.java)
                     .setData(Uri.parse("sahltasks://widget/$widgetId")))
-                setEmptyView(R.id.widget_tasks_list, R.id.widget_empty)
             }
         }
+    }
+}
+
+internal fun widgetCard(context: Context, title: Int, empty: Int, count: String): RemoteViews {
+    val p = SahlUi.palette(context)
+    return RemoteViews(context.packageName, R.layout.widget_tasks).apply {
+        setInt(R.id.widget_tasks_root, "setLayoutDirection", if (SahlUi.isArabic(context)) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR)
+        setInt(R.id.widget_tasks_root, "setBackgroundResource", if (p.dark) R.drawable.widget_tasks_bg_dark else R.drawable.widget_tasks_bg)
+        setTextViewText(R.id.widget_title, context.getString(title))
+        setTextViewText(R.id.widget_count, count)
+        setTextViewText(R.id.widget_empty, context.getString(empty))
+        setInt(R.id.widget_header, "setBackgroundColor", SahlUi.EMERALD_DEEP)
+        setTextColor(R.id.widget_count, p.gold)
+        setInt(R.id.widget_refresh, "setColorFilter", p.gold)
+        setTextColor(R.id.widget_empty, p.muted)
+        setContentDescription(R.id.widget_refresh, context.getString(R.string.widget_refresh))
+        setEmptyView(R.id.widget_tasks_list, R.id.widget_empty)
     }
 }
 

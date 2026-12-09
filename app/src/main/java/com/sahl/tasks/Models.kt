@@ -43,6 +43,7 @@ data class Task(
     val isPinnedNotification: Boolean = false,
     val constantAlertIntervalMin: Int = 0,
     val isPinnedToTop: Boolean = false,
+    val focusMinutes: Int = 0,
 ) {
     val tags: List<String> get() = Tags.split(tagsCsv)
 }
@@ -124,6 +125,9 @@ data class HabitLog(
     val updatedAt: Long = 0, val deletedAt: Long = 0,
 ) { val id: String get() = "${habitId}_$epochDay" }
 
+/** A completed focus session. The ID makes timer completion safe to retry. */
+data class FocusSessionLog(val id: String, val epochDay: Long, val minutes: Int)
+
 /** Complete data set (tombstones included) — the unit of folder sync and JSON backup. */
 data class Snapshot(
     val deviceId: String,
@@ -136,6 +140,7 @@ data class Snapshot(
     val habits: List<Habit> = emptyList(),
     val habitLogs: List<HabitLog> = emptyList(),
     val taskTemplates: List<TaskTemplate> = emptyList(),
+    val focusSessions: List<FocusSessionLog> = emptyList(),
 ) {
     companion object {
         const val SCHEMA_VERSION = 3

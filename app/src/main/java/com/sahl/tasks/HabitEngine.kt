@@ -12,7 +12,7 @@ data class HabitStats(val currentStreak: Int, val bestStreak: Int, val totalComp
 
 /** Weekdays use ISO day numbers (Monday = 1). Weeks run Monday through Sunday. */
 object HabitEngine {
-    private fun scheduled(h: Habit, date: LocalDate): Boolean = when (h.frequencyType) {
+    internal fun scheduled(h: Habit, date: LocalDate): Boolean = when (h.frequencyType) {
         HabitFrequency.DAILY, HabitFrequency.WEEKLY_TARGET -> true
         HabitFrequency.WEEKDAYS -> date.dayOfWeek.value in h.weekdaysCsv.split(',').mapNotNull { it.trim().toIntOrNull() }
     }
