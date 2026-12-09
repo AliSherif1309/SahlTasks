@@ -137,6 +137,46 @@ class LaunchSmokeTest {
         }
     }
 
+    @Test @Config(sdk = [30, 34])
+    fun habitCardsLogCheckAndCountAndOpenDetailInBothLanguagesAndThemes() {
+        val app = RuntimeEnvironment.getApplication()
+        val repo = TaskRepo.get(app)
+        for (lang in listOf("en", "ar")) for (theme in listOf("light", "dark")) {
+            SahlUi.prefs(app).edit().putString("lang", lang).putString("theme", theme).commit()
+            val check = Habit(Ids.uuid(), "Morning walk")
+            val count = Habit(Ids.uuid(), "Read chapters", goalType = HabitGoal.COUNT, targetCount = 3)
+            repo.db.upsert(check); repo.db.upsert(count)
+            val ctrl = Robolectric.buildActivity(MainActivity::class.java).setup()
+            drainRepository()
+            val activity = ctrl.get()
+            clickLabel(activity.window.decorView, activity.getString(R.string.habit_tab))
+            drainRepository()
+            val habits = descendants(activity.window.decorView).filterIsInstance<HabitsView>().single()
+            assertNotNull(descendants(habits).single { it.tag == "habit_summary" })
+            fun action(id: Int) {
+                assertTrue(descendants(habits).first { it.contentDescription?.toString() == activity.getString(id) }.performClick())
+                drainRepository(); drainRepository()
+            }
+            action(R.string.habit_done)
+            assertEquals(1, repo.db.habitLogs().single { it.habitId == check.id && it.epochDay == Fmt.today() }.value)
+            action(R.string.habit_increase)
+            assertEquals(1, repo.db.habitLogs().single { it.habitId == count.id && it.epochDay == Fmt.today() }.value)
+            action(R.string.habit_decrease)
+            assertTrue(repo.db.habitLogs().none { it.habitId == count.id && it.value > 0 && it.deletedAt == 0L })
+            clickLabel(habits, check.name)
+            val opened = shadowOf(activity).nextStartedActivity
+            assertEquals(HabitDetailActivity::class.java.name, opened.component?.className)
+            assertEquals(check.id, opened.getStringExtra(HabitDetailActivity.EXTRA_HABIT_ID))
+            val fab = descendants(activity.window.decorView).single { it.contentDescription?.toString() == activity.getString(R.string.habit_create) }
+            assertEquals(View.VISIBLE, fab.visibility)
+            assertTrue(fab.performClick())
+            assertTrue(ShadowDialog.getLatestDialog().isShowing)
+            ShadowDialog.getLatestDialog().dismiss()
+            ctrl.pause().stop().destroy()
+            repo.db.upsert(check.copy(deletedAt = 1)); repo.db.upsert(count.copy(deletedAt = 1))
+        }
+    }
+
     private fun bootDetailWithUnlimitedChecklist() {
         val app = RuntimeEnvironment.getApplication()
         val db = TaskRepo.get(app).db
