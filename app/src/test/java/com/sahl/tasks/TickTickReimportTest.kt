@@ -53,6 +53,27 @@ class TickTickReimportTest {
         assertEquals(original, db.task(original.id, includeDeleted = true))
     }
 
+    @Test fun historicalRowsNeverConsumeActiveBackfillEvenWhenDueDateChanged() {
+        val csv = "List Name,Title,Due Date,Repeat,Status,taskId\n" +
+            "Work,Review,2027-01-24,,2,historical\n" +
+            "Work,Review,2027-01-24,FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=24,0,active"
+        val first = TickTickImporter.import(csv, db.lists(), now = 100)
+        db.applyAll(first.newLists, listOf(first.tasks.last().copy(id = "legacy", title = "  REVIEW  ",
+            recurrenceRule = "None", dueDateEpochDay = null, notes = "Local edit")), emptyList())
+        repeat(2) { db.applyTickTickImport(TickTickImporter.import(csv, db.lists(), now = 200L + it)) }
+        assertEquals(2, db.tasks().size)
+        val active = db.tasks().single { !it.isCompleted }
+        assertEquals("legacy", active.id)
+        assertEquals("Local edit", active.notes)
+        assertTrue(active.recurrenceRule.contains("BYMONTHDAY=24"))
+        assertTrue(db.tasks().single { it.isCompleted }.recurrenceRule.isEmpty())
+    }
+
+    @Test fun unparsedNonEmptyRepeatCountIsReported() {
+        val result = TickTickImporter.import("List Name,Title,Repeat\nWork,A,FREQ=UNKNOWN\nWork,B,\nWork,C,FREQ=DAILY;INTERVAL=30", emptyList())
+        assertEquals(1, result.unparsedRepeats)
+    }
+
     @Test fun firstImportIsIdempotentAndMonthlyCompletionPreservesTheList() {
         db.applyTickTickImport(parsed())
         db.applyTickTickImport(parsed(200))

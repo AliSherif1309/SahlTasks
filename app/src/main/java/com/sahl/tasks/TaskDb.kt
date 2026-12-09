@@ -298,15 +298,18 @@ class TaskDb(
             val existing = tasks(includeDeleted = true).toMutableList()
             val inserted = hashSetOf<String>()
             for (incoming in result.tasks) {
+                fun sameTitle(task: Task) = task.title.trim().replace(Regex("\\s+"), " ").lowercase(java.util.Locale.ROOT) ==
+                    incoming.title.trim().replace(Regex("\\s+"), " ").lowercase(java.util.Locale.ROOT)
+                val candidates = existing.filter { it.deletedAt == 0L && it.trashedAt == 0L &&
+                    it.isCompleted == incoming.isCompleted && sameTitle(it) && it.listId == incoming.listId }
                 val match = existing.firstOrNull { it.id == incoming.id }
-                    ?: existing.firstOrNull { it.deletedAt == 0L && it.trashedAt == 0L &&
-                        it.title == incoming.title && it.listId == incoming.listId &&
-                        it.dueDateEpochDay == incoming.dueDateEpochDay && it.dueTimeMin == incoming.dueTimeMin }
+                    ?: candidates.firstOrNull { it.dueDateEpochDay == incoming.dueDateEpochDay && it.dueTimeMin == incoming.dueTimeMin }
+                    ?: candidates.singleOrNull()?.takeIf { !incoming.isCompleted && incoming.recurrenceRule.isNotBlank() }
                 if (match == null) {
                     upsert(incoming)
                     existing.add(incoming)
                     inserted.add(incoming.id)
-                } else if (match.deletedAt == 0L && match.trashedAt == 0L &&
+                } else if (!match.isCompleted && !incoming.isCompleted && match.deletedAt == 0L && match.trashedAt == 0L &&
                     (match.recurrenceRule.isBlank() || match.recurrenceRule.equals("None", true)) &&
                     incoming.recurrenceRule.isNotBlank()) {
                     val updated = match.copy(recurrenceRule = incoming.recurrenceRule,

@@ -11,6 +11,43 @@ import java.time.chrono.HijrahDate
 class RecurrenceEngineTest {
     private fun day(date: String) = LocalDate.parse(date).toEpochDay()
 
+    @Test fun realExportRulesAdvanceAndCloneChecklistsForEveryPrefix() {
+        val fixtures = listOf(
+            Triple("FREQ=MONTHLY;INTERVAL=1", "2027-01-31", "2027-02-28"),
+            Triple("FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=24", "2027-01-24", "2027-02-24"),
+            Triple("FREQ=MONTHLY;INTERVAL=5;BYMONTHDAY=16", "2027-01-16", "2027-06-16"),
+            Triple("FREQ=MONTHLY;INTERVAL=6;BYMONTHDAY=30", "2027-08-30", "2028-02-29"),
+            Triple("FREQ=MONTHLY;INTERVAL=6;BYMONTHDAY=30", "2026-08-30", "2027-02-28"),
+            Triple("FREQ=MONTHLY;INTERVAL=1;BYDAY=1FR", "2027-01-01", "2027-02-05"),
+            Triple("FREQ=MONTHLY;INTERVAL=1;BYDAY=2MO", "2027-01-11", "2027-02-08"),
+            Triple("FREQ=MONTHLY;INTERVAL=1;BYDAY=-1FR", "2027-01-29", "2027-02-26"),
+            Triple("FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=18;TT_SKIP=WEEKEND", "2027-01-18", "2027-04-18"),
+            Triple("FREQ=WEEKLY;WKST=SU;INTERVAL=1;BYDAY=FR", "2027-01-01", "2027-01-08"),
+            Triple("FREQ=WEEKLY;WKST=SU;INTERVAL=4;BYDAY=SA", "2027-01-02", "2027-01-30"),
+            Triple("FREQ=DAILY;INTERVAL=30", "2027-01-01", "2027-01-31"),
+            Triple("FREQ=YEARLY;INTERVAL=1;BYMONTH=5;BYMONTHDAY=29", "2027-01-01", "2027-05-29"),
+            Triple("FREQ=YEARLY;INTERVAL=1;BYMONTH=5;BYMONTHDAY=29", "2027-05-29", "2028-05-29"),
+            Triple("FREQ=YEARLY;INTERVAL=1", "2027-05-29", "2028-05-29"),
+        )
+        for (prefix in listOf("", "RRULE:", "TRIGGER:")) for ((raw, start, expected) in fixtures) {
+            val rule = TickTickImporter.parseRepeat(prefix + raw)
+            org.junit.Assert.assertTrue(prefix + raw, rule.isNotBlank())
+            val task = Task("source", "work", "Review", dueDateEpochDay = day(start), recurrenceRule = rule)
+            val successor = requireNotNull(RecurrenceEngine.successor(task,
+                listOf(ChecklistItem("item", task.id, "Check", true)), day(start), 100))
+            assertEquals(prefix + raw, day(expected), successor.task.dueDateEpochDay)
+            assertEquals("work", successor.task.listId)
+            assertFalse(successor.items.single().isDone)
+            assertEquals(successor.task.id, successor.items.single().taskId)
+            assertNotEquals("item", successor.items.single().id)
+        }
+        for (prefix in listOf("", "RRULE:", "TRIGGER:")) {
+            val rule = TickTickImporter.parseRepeat(prefix + "FREQ=DAILY;COUNT=1;INTERVAL=1")
+            org.junit.Assert.assertTrue(rule.isNotBlank())
+            assertNull(RecurrenceEngine.next(rule, day("2027-01-01"), null, day("2027-01-01")))
+        }
+    }
+
     @Test fun importedMonthlyRulesPreserveListAndMonthEndAcrossCompletions() {
         for ((raw, start, feb, march) in listOf(
             listOf("FREQ=MONTHLY;BYMONTHDAY=24", "2027-01-24", "2027-02-24", "2027-03-24"),

@@ -331,7 +331,7 @@ class SettingsActivity : SahlActivity() {
         }, { res ->
             sync.scheduleExport()
             SahlUi.dialog(this, getString(R.string.import_ticktick),
-                getString(R.string.import_ticktick_done, res.tasks.size, res.checklistItems.size, res.newLists.size))
+                getString(R.string.import_ticktick_done, res.tasks.size, res.checklistItems.size, res.newLists.size, res.unparsedRepeats))
         }, { err ->
             SahlUi.dialog(this, getString(R.string.import_ticktick),
                 getString(R.string.import_ticktick_failed, err.message ?: ""))
@@ -367,12 +367,19 @@ class SettingsActivity : SahlActivity() {
             if (!isFinishing && !isDestroyed) SahlUi.dialog(this, getString(R.string.import_ticktick_habits),
                 getString(R.string.import_ticktick_habits_done, result.habitsCreated, result.habitsUpdated,
                     result.logsImported, result.skippedRows))
-        }, {
+        }, { err ->
+            android.util.Log.w("TickTickHabitImport", "Workbook import failed", err)
             importingHabits = false
             progress.dismiss()
             habitImportProgress = null
             if (!isFinishing && !isDestroyed) SahlUi.dialog(this, getString(R.string.import_ticktick_habits),
-                getString(R.string.import_ticktick_habits_failed))
+                getString(R.string.import_ticktick_habits_failed, when {
+                    err.message == "Workbook too large" -> "SIZE_LIMIT"
+                    err is java.util.zip.ZipException -> "ZIP_INVALID"
+                    err is org.xmlpull.v1.XmlPullParserException -> "XML_INVALID"
+                    err is java.io.IOException -> "READ_FAILED"
+                    else -> "WORKBOOK_INVALID"
+                }))
         })
     }
 

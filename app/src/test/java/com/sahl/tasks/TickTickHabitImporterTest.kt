@@ -8,6 +8,8 @@ import java.time.ZoneOffset
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [30], manifest = org.robolectric.annotation.Config.NONE, application = android.app.Application::class)
 class TickTickHabitImporterTest {
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;")
     private fun cell(ref: String, value: String, type: String = "inlineStr") =
@@ -37,7 +39,7 @@ class TickTickHabitImporterTest {
     private fun parse(bytes: ByteArray) = TickTickHabitImporter.parse(bytes.inputStream(), 42L, ZoneOffset.UTC)
     private fun reject(bytes: ByteArray) {
         try { parse(bytes); fail("Expected invalid workbook to be rejected") } catch (_: IllegalArgumentException) {
-        } catch (_: IllegalStateException) { } catch (_: org.xml.sax.SAXException) { }
+        } catch (_: IllegalStateException) { } catch (_: org.xmlpull.v1.XmlPullParserException) { }
     }
 
     @Test fun importsMetadataSparseLogsAndWorkbookOrder() {

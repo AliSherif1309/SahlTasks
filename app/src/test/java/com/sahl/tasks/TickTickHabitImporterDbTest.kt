@@ -31,6 +31,42 @@ Reminder: 05:00</t></is></c></row>
         }
     }.toByteArray()
 
+    @Test fun androidPullParserImportsStreamingTickTickArabicWorkbook() {
+        assertNotNull(android.util.Xml.newPullParser())
+        val names = listOf("الرحيق المختوم", "صيام ٣ أيام في الشهر")
+        val entries = listOf(
+            "xl/workbook.xml" to """<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>
+                <sheet name="${names[0]}" r:id="rId3"/><sheet name="${names[1]}" r:id="rId4"/>
+                </sheets></workbook>""",
+            "xl/_rels/workbook.xml.rels" to """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rId3" Target="worksheets/sheet1.xml"/>
+                <Relationship Id="rId4" Target="/xl/worksheets/sheet2.xml"/></Relationships>""",
+            "xl/sharedStrings.xml" to """<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="0" uniqueCount="0"/>"""
+        ) + names.mapIndexed { i, name ->
+            "xl/worksheets/sheet${i + 1}.xml" to """<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+                <row r="1"><c r="A1" t="inlineStr"><is><r><t>Basic Information&#xa;Habit Name: $name&#xa;</t></r><r><t>Goal: 1 Count/day&#xa;Frequency: every day</t></r></is></c></row>
+                <row r="4"><c r="A4" t="inlineStr"><is><t>2026-12-01</t></is></c><c r="C4" t="inlineStr"><is><t>Completed</t></is></c><c r="F4" t="inlineStr"><is><t>سطر&#xa;ثان</t></is></c></row>
+                </sheetData></worksheet>"""
+        }
+        val bytes = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { zip -> entries.forEach { (name, xml) ->
+                zip.putNextEntry(ZipEntry(name)); zip.write(xml.toByteArray()); zip.closeEntry()
+            } }
+        }.toByteArray()
+        assertEquals(8, bytes[6].toInt() and 8) // Data descriptor flag, no size in local header.
+        java.util.zip.ZipInputStream(bytes.inputStream()).use { assertEquals(-1L, it.nextEntry.size) }
+        val app = RuntimeEnvironment.getApplication()
+        app.deleteDatabase(TaskDb.NAME)
+        TaskDb(app).use { db ->
+            val result = TickTickHabitImporter.import(bytes.inputStream(), db, 123)
+            assertEquals(2, result.habitsCreated)
+            assertEquals(2, result.logsImported)
+            assertEquals(names.toSet(), db.habits().map { it.name }.toSet())
+            assertTrue(db.habitLogs().all { it.note == "سطر\nثان" && it.value == 1 })
+            assertEquals(0, TickTickHabitImporter.import(bytes.inputStream(), db, 124).habitsCreated)
+        }
+    }
+
     @Test fun databaseReimportUpsertsByHabitAndDayAndLeavesOtherDataIntact() {
         val app = RuntimeEnvironment.getApplication()
         app.deleteDatabase(TaskDb.NAME)

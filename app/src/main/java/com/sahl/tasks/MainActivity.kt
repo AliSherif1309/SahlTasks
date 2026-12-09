@@ -882,9 +882,10 @@ class MainActivity : SahlActivity() {
                     SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(10)))
                 hasMeta = true
             }
-            if (RecurrenceEngine.next(t.recurrenceRule, t.dueDateEpochDay, t.dueTimeMin, today) != null) {
+            if (t.recurrenceRule.isNotBlank() && !t.recurrenceRule.equals("None", true)) {
                 meta.addView(SahlUi.icon(this@MainActivity, R.drawable.ic_repeat, p.muted, 16).apply {
                     contentDescription = getString(R.string.recurrence)
+                    tag = "task_repeat:${t.id}"
                 }, SahlUi.lp(dp(16), dp(16), end = dp(10)))
                 hasMeta = true
             }
