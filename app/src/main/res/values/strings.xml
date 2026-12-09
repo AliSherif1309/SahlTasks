@@ -267,4 +267,9 @@
     <string name="habit_empty_title">Build lasting routines</string>
     <string name="habit_empty_sub">Small steps today. Lasting progress tomorrow.</string>
     <string name="habit_first">Create first habit</string>
+    <string name="import_ticktick_habits">Import TickTick Habits (.xlsx)</string>
+    <string name="import_ticktick_habits_desc">Import habits, reminders and daily logs. Reimporting updates matching names and dates.</string>
+    <string name="import_ticktick_habits_busy">Importing habits…</string>
+    <string name="import_ticktick_habits_done">Created %1$d habits, updated %2$d habits, imported %3$d logs. Skipped %4$d rows.</string>
+    <string name="import_ticktick_habits_failed">Could not import habits. Choose a valid TickTick Habits .xlsx export (up to 20 MB uncompressed).</string>
 </resources>
