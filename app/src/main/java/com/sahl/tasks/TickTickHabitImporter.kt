@@ -6,11 +6,9 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 import java.util.zip.ZipInputStream
-import javax.xml.parsers.SAXParserFactory
-import org.xml.sax.Attributes
-import org.xml.sax.InputSource
-import org.xml.sax.SAXException
-import org.xml.sax.ext.DefaultHandler2
+import android.util.Xml
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
 
 /** Bounded, offline OOXML reader. No formulas, external relationships or external entities run. */
 object TickTickHabitImporter {
@@ -62,19 +60,19 @@ object TickTickHabitImporter {
         }
         val relations = mutableMapOf<String, String>()
         xml(files["xl/_rels/workbook.xml.rels"] ?: error("Missing workbook relationships"), { tag, a ->
-            if (tag == "Relationship" && a.getValue("TargetMode") != "External") {
-                val target = a.getValue("Target").orEmpty()
+            if (tag == "Relationship" && a.value("TargetMode") != "External") {
+                val target = a.value("Target").orEmpty()
                 val path = if (target.startsWith('/')) target.drop(1) else "xl/$target"
                 require(path.split('/').none { it == ".." }) { "Invalid worksheet target" }
-                relations[a.getValue("Id").orEmpty()] = path
+                relations[a.value("Id").orEmpty()] = path
             }
         })
         val sheets = mutableListOf<Pair<String, String>>()
         xml(files["xl/workbook.xml"] ?: error("Missing workbook"), { tag, a ->
             if (tag == "sheet") {
-                val id = a.getValue("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id")
-                    ?: a.getValue("r:id")
-                sheets.add(a.getValue("name").orEmpty() to (relations[id] ?: error("Missing worksheet relationship")))
+                val id = a.value("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id")
+                    ?: a.value("r:id") ?: a.value("id")
+                sheets.add(a.value("name").orEmpty() to (relations[id] ?: error("Missing worksheet relationship")))
             }
         })
         require(sheets.isNotEmpty()) { "No worksheets" }
@@ -179,14 +177,14 @@ object TickTickHabitImporter {
         var row = 0; var column = -1; var type = ""; var capture = false
         var text = StringBuilder(); var cells = 0
         xml(bytes, { tag, a -> when (tag) {
-            "row" -> { row = a.getValue("r")?.toIntOrNull() ?: (row + 1); column = -1 }
+            "row" -> { row = a.value("r")?.toIntOrNull() ?: (row + 1); column = -1 }
             "c" -> {
                 require(++cells <= 100_000) { "Too many cells" }
-                val ref = a.getValue("r").orEmpty().takeWhile { it in 'A'..'Z' }
+                val ref = a.value("r").orEmpty().takeWhile { it in 'A'..'Z' }
                 require(ref.length <= 3) { "Invalid column" }
                 column = if (ref.isEmpty()) column + 1 else ref.fold(0) { n, c -> n * 26 + (c - 'A' + 1) } - 1
                 require(column in 0..16383) { "Invalid column" }
-                type = a.getValue("t").orEmpty(); text = StringBuilder()
+                type = a.value("t").orEmpty(); text = StringBuilder()
             }
             "v" -> capture = type != "inlineStr"
             "t" -> capture = type == "inlineStr"
@@ -201,27 +199,33 @@ object TickTickHabitImporter {
         return rows
     }
 
-    /** SAX keeps XML memory bounded, rejects DTDs, and never resolves external resources. */
+    /** Pull tokens work on Android and JVM; DTDs are rejected before any entity is used. */
+    private class Attributes(private val parser: XmlPullParser) {
+        fun value(name: String): String? = (0 until parser.attributeCount).firstOrNull {
+            parser.getAttributeName(it) == name || parser.getAttributeName(it).substringAfter(':') == name
+        }?.let { parser.getAttributeValue(it) }
+        fun value(namespace: String, name: String): String? = parser.getAttributeValue(namespace, name)
+    }
+
     private fun xml(bytes: ByteArray, start: (String, Attributes) -> Unit,
                     text: (String) -> Unit = {}, end: (String) -> Unit = {}) {
-        val factory = SAXParserFactory.newInstance().apply { isNamespaceAware = true }
-        val reader = factory.newSAXParser().xmlReader
-        reader.setFeature("http://xml.org/sax/features/external-general-entities", false)
-        reader.setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-        var depth = 0; var elements = 0
-        val handler = object : DefaultHandler2() {
-            override fun startDTD(name: String?, publicId: String?, systemId: String?) { throw SAXException("DTD forbidden") }
-            override fun resolveEntity(publicId: String?, systemId: String?): InputSource { throw SAXException("External XML forbidden") }
-            override fun startElement(uri: String?, local: String, qName: String?, attrs: Attributes) {
-                require(++depth <= 64 && ++elements <= 500_000) { "XML too complex" }; start(local, attrs)
+        val parser = runCatching { Xml.newPullParser() }.getOrNull()
+            ?: XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }.newPullParser()
+        parser.setInput(bytes.inputStream(), null)
+        var depth = 0
+        var elements = 0
+        while (true) {
+            when (parser.nextToken()) {
+                XmlPullParser.END_DOCUMENT -> return
+                XmlPullParser.DOCDECL -> error("DTD forbidden")
+                XmlPullParser.START_TAG -> {
+                    require(++depth <= 64 && ++elements <= 500_000) { "XML too complex" }
+                    start(parser.name.substringAfter(':'), Attributes(parser))
+                }
+                XmlPullParser.END_TAG -> { end(parser.name.substringAfter(':')); depth-- }
+                XmlPullParser.TEXT, XmlPullParser.CDSECT, XmlPullParser.IGNORABLE_WHITESPACE -> text(parser.text.orEmpty())
+                XmlPullParser.ENTITY_REF -> text(parser.text ?: error("Unresolved XML entity"))
             }
-            override fun characters(ch: CharArray, offset: Int, length: Int) { text(String(ch, offset, length)) }
-            override fun endElement(uri: String?, local: String, qName: String?) { end(local); depth-- }
         }
-        reader.contentHandler = handler
-        reader.errorHandler = handler
-        reader.entityResolver = handler
-        reader.setProperty("http://xml.org/sax/properties/lexical-handler", handler)
-        reader.parse(InputSource(bytes.inputStream()))
     }
 }

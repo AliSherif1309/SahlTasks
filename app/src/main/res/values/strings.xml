@@ -125,7 +125,7 @@
     <string name="section_data">Import &amp; Backup</string>
     <string name="import_ticktick">Import from TickTick (CSV)</string>
     <string name="import_ticktick_desc">Imports lists, tasks, notes, priorities, due dates, tags, checklists and subtasks from a TickTick backup CSV.</string>
-    <string name="import_ticktick_done">Imported %1$d tasks, %2$d checklist items, and %3$d new lists.</string>
+    <string name="import_ticktick_done">Imported %1$d tasks, %2$d checklist items, and %3$d new lists. Unrecognized repeat rules: %4$d.</string>
     <string name="import_ticktick_failed">Could not import CSV: %1$s</string>
     <string name="export_backup">Export Backup (JSON)</string>
     <string name="export_backup_desc">Save all lists, tasks and checklists to a JSON file.</string>
@@ -271,5 +271,5 @@
     <string name="import_ticktick_habits_desc">Import habits, reminders and daily logs. Reimporting updates matching names and dates.</string>
     <string name="import_ticktick_habits_busy">Importing habits…</string>
     <string name="import_ticktick_habits_done">Created %1$d habits, updated %2$d habits, imported %3$d logs. Skipped %4$d rows.</string>
-    <string name="import_ticktick_habits_failed">Could not import habits. Choose a valid TickTick Habits .xlsx export (up to 20 MB uncompressed).</string>
+    <string name="import_ticktick_habits_failed">Could not import habits. Choose a valid TickTick Habits .xlsx export (up to 20 MB uncompressed). Reason: %1$s.</string>
 </resources>

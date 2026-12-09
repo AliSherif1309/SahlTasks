@@ -360,6 +360,30 @@ class LaunchSmokeTest {
         service.destroy()
     }
 
+    @Test @Config(sdk = [30, 34])
+    fun recurringCardsShowVectorEvenWithoutDueDateOrRemainingOccurrences() {
+        val app = RuntimeEnvironment.getApplication()
+        val db = TaskRepo.get(app).db
+        for (lang in listOf("en", "ar")) for (theme in listOf("light", "dark")) {
+            SahlUi.prefs(app).edit().putString("lang", lang).putString("theme", theme).commit()
+            val tasks = listOf(
+                Task(Ids.uuid(), title = "Daily", dueDateEpochDay = Fmt.today(), recurrenceRule = "DAILY:1"),
+                Task(Ids.uuid(), title = "Undated repeat", recurrenceRule = "MONTHLY:1"),
+                Task(Ids.uuid(), title = "Final occurrence", dueDateEpochDay = Fmt.today(), recurrenceRule = "RRULE:FREQ=DAILY;COUNT=1;INTERVAL=1"))
+            tasks.forEach { db.upsert(it) }
+            val ctrl = Robolectric.buildActivity(MainActivity::class.java).setup()
+            drainRepository(); drainRepository()
+            for (task in tasks) {
+                val icon = descendants(ctrl.get().window.decorView).single { it.tag == "task_repeat:${task.id}" }
+                assertTrue(icon is android.widget.ImageView)
+                assertNotNull((icon as android.widget.ImageView).drawable)
+                assertEquals(ctrl.get().getString(R.string.recurrence), icon.contentDescription)
+            }
+            ctrl.pause().stop().destroy()
+            tasks.forEach { db.upsert(it.copy(deletedAt = 1)) }
+        }
+    }
+
     private fun descendants(view: View): Sequence<View> = sequence {
         yield(view)
         if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(descendants(view.getChildAt(i)))

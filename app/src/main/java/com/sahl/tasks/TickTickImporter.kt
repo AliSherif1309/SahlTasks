@@ -28,6 +28,7 @@ object TickTickImporter {
         val tasks: List<Task>,
         val checklistItems: List<ChecklistItem>,
         val skippedRows: Int,
+        val unparsedRepeats: Int = 0,
     )
 
     class ImportException(msg: String) : Exception(msg)
@@ -87,7 +88,7 @@ object TickTickImporter {
         rule = rule.removePrefix("RRULE:").removePrefix("TRIGGER:").removePrefix("ERULE:")
         if (rule in setOf("DAILY", "WEEKLY", "MONTHLY", "YEARLY")) return "$rule:1"
         val fields = linkedMapOf<String, String>()
-        val supported = setOf("FREQ", "INTERVAL", "BYDAY", "BYMONTHDAY", "COUNT", "UNTIL")
+        val supported = setOf("FREQ", "INTERVAL", "BYDAY", "BYMONTHDAY", "BYMONTH", "COUNT", "UNTIL")
         for (part in rule.split(';')) {
             if (part.isBlank()) continue
             val pair = part.split('=', limit = 2).map { it.trim() }
@@ -108,6 +109,9 @@ object TickTickImporter {
                 val day = it.toIntOrNull(); day == null || day == 0 || day !in -31..31
             }) return ""
         }
+        fields["BYMONTH"]?.let { value ->
+            if (freq != "YEARLY" || value.toIntOrNull()?.takeIf { it in 1..12 } == null) return ""
+        }
         fields["BYDAY"]?.let { value ->
             if (freq !in setOf("WEEKLY", "MONTHLY") || value.split(',').any {
                 !Regex("([+-]?[1-5])?(MO|TU|WE|TH|FR|SA|SU)").matches(it) ||
@@ -117,7 +121,7 @@ object TickTickImporter {
         fields["COUNT"]?.let { if (it.toIntOrNull()?.takeIf { n -> n > 0 } == null) return "" }
         fields["UNTIL"]?.let { if (RecurrenceEngine.untilDay(it) == null) return "" }
         if (completion) fields["FROMCOMPLETION"] = "1"
-        if (fields.keys.any { it in setOf("BYMONTHDAY", "COUNT", "UNTIL") } ||
+        if (fields.keys.any { it in setOf("BYMONTHDAY", "BYMONTH", "COUNT", "UNTIL") } ||
             (freq == "MONTHLY" && fields.containsKey("BYDAY")) ||
             (completion && fields.containsKey("BYDAY"))) {
             return "RRULE:" + fields.entries.joinToString(";") { "${it.key}=${it.value}" }
@@ -269,6 +273,7 @@ object TickTickImporter {
         data class Row(val r: List<String>, val index: Int)
         val data = rows.drop(headerIndex + 1).mapIndexed { i, r -> Row(r, i) }
         var skipped = 0
+        var unparsedRepeats = 0
         val valid = data.filter { (r, _) ->
             val ok = r.at(cTitle).isNotBlank() || r.at(cContent).isNotBlank()
             if (!ok) skipped++
@@ -291,12 +296,14 @@ object TickTickImporter {
             val due = parseDue(r.at(cDue), allDay, tz)
             val completed = isCompletedStatus(r.at(cStatus))
             val created = parseMillis(r.at(cCreated)).takeIf { it > 0 } ?: now
+            val repeat = parseRepeat(r.at(cRepeat))
+            if (r.at(cRepeat).isNotBlank() && repeat.isBlank()) unparsedRepeats++
             tasks += Task(
                 id = id, listId = listIdFor(r.at(cList)), title = r.at(cTitle).trim().ifEmpty { notes.lineSequence().first().take(80) },
                 notes = notes, dueDateEpochDay = due?.first, dueTimeMin = due?.second, priority = mapPriority(r.at(cPriority)),
                 isCompleted = completed, completedAt = if (completed) (parseMillis(r.at(cCompleted)).takeIf { it > 0 } ?: now) else 0,
                 sortOrder = r.at(cOrder).trim().toLongOrNull() ?: row.index.toLong(), tagsCsv = Tags.join(r.at(cTags).split(',')),
-                createdAt = created, updatedAt = now, recurrenceRule = parseRepeat(r.at(cRepeat)),
+                createdAt = created, updatedAt = now, recurrenceRule = repeat,
             )
             var order = 0
             for (group in checklist) {
@@ -316,6 +323,6 @@ object TickTickImporter {
             val text = row.r.at(cTitle).trim().ifEmpty { row.r.at(cContent).trim() }
             items += ChecklistItem(stableId("sub", keyOf[row.index]!!), parentId, text, isCompletedStatus(row.r.at(cStatus)), n.toLong(), now)
         }
-        return Result(newLists, tasks, items, skipped)
+        return Result(newLists, tasks, items, skipped, unparsedRepeats)
     }
 }

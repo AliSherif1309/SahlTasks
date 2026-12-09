@@ -140,7 +140,15 @@ object RecurrenceEngine {
                     }
                     result
                 }
-                freq == "YEARLY" && monthDays != null -> candidates(base.plusYears(every)).firstOrNull()
+                freq == "YEARLY" && (monthDays != null || fields["BYMONTH"] != null) -> {
+                    val month = fields["BYMONTH"]?.toInt() ?: base.monthValue
+                    fun yearly(year: Int): LocalDate? {
+                        val first = LocalDate.of(year, month, 1)
+                        return if (monthDays != null) candidates(first).firstOrNull()
+                        else first.withDayOfMonth(minOf(fields["ANCHOR"]?.toInt() ?: base.dayOfMonth, first.lengthOfMonth()))
+                    }
+                    yearly(base.year)?.takeIf { it > base } ?: yearly(Math.toIntExact(base.year + every))
+                }
                 else -> {
                     val simple = if (fields["FROMCOMPLETION"] == "1") {
                         "AFTER_COMPLETE:$every" + mapOf("DAILY" to "D", "WEEKLY" to "W", "MONTHLY" to "M", "YEARLY" to "Y").getValue(freq)

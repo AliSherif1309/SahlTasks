@@ -125,7 +125,7 @@
     <string name="section_data">الاستيراد والنسخ الاحتياطي</string>
     <string name="import_ticktick">استيراد من TickTick (CSV)</string>
     <string name="import_ticktick_desc">يستورد القوائم والمهام والملاحظات والأولويات وتواريخ الاستحقاق والوسوم وقوائم التحقق والمهام الفرعية من ملف نسخ TickTick الاحتياطي.</string>
-    <string name="import_ticktick_done">تم استيراد %1$d مهمة، %2$d عنصر تحقق، و%3$d قائمة جديدة.</string>
+    <string name="import_ticktick_done">تم استيراد %1$d مهمة، %2$d عنصر تحقق، و%3$d قائمة جديدة. قواعد تكرار غير معروفة: %4$d.</string>
     <string name="import_ticktick_failed">تعذّر استيراد ملف CSV: %1$s</string>
     <string name="export_backup">تصدير نسخة احتياطية (JSON)</string>
     <string name="export_backup_desc">حفظ جميع القوائم والمهام وقوائم التحقق في ملف JSON.</string>
@@ -271,5 +271,5 @@
     <string name="import_ticktick_habits_desc">استيراد العادات والتذكيرات والسجلات اليومية. إعادة الاستيراد تحدّث الأسماء والتواريخ المتطابقة.</string>
     <string name="import_ticktick_habits_busy">جارٍ استيراد العادات…</string>
     <string name="import_ticktick_habits_done">تم إنشاء %1$d عادة وتحديث %2$d عادة واستيراد %3$d سجل. تم تخطي %4$d صف.</string>
-    <string name="import_ticktick_habits_failed">تعذّر استيراد العادات. اختر ملف تصدير عادات TickTick صالحًا بصيغة .xlsx (حتى ٢٠ ميغابايت بعد فك الضغط).</string>
+    <string name="import_ticktick_habits_failed">تعذّر استيراد العادات. اختر ملف تصدير عادات TickTick صالحًا بصيغة .xlsx (حتى ٢٠ ميغابايت بعد فك الضغط). السبب: %1$s.</string>
 </resources>
