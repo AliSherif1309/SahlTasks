@@ -81,6 +81,47 @@ class LaunchSmokeTest {
         bootMain("ar", "dark")
     }
 
+    @Test @Config(sdk = [30, 34])
+    fun habitDetailRendersAndPreservesMonthAndUnsavedFieldsAcrossRotation() {
+        val app = RuntimeEnvironment.getApplication()
+        for (lang in listOf("en", "ar")) for (theme in listOf("light", "dark")) {
+            SahlUi.prefs(app).edit().putString("lang", lang).putString("theme", theme).commit()
+            val repo = TaskRepo.get(app)
+            val id = Ids.uuid()
+            repo.db.upsert(Habit(id, "Reading", notes = "Original notes", goalType = HabitGoal.COUNT, targetCount = 3))
+            repo.db.upsert(HabitLog(id, Fmt.today(), 1, updatedAt = 1))
+            val intent = Intent(app, HabitDetailActivity::class.java).putExtra(HabitDetailActivity.EXTRA_HABIT_ID, id)
+            val ctrl = Robolectric.buildActivity(HabitDetailActivity::class.java, intent).setup()
+            drainRepository(); drainRepository()
+            val activity = ctrl.get()
+            assertTrue(descendants(activity.window.decorView).filterIsInstance<TextView>().any {
+                it.text.toString() == activity.getString(R.string.hd_current)
+            })
+            val name = descendants(activity.window.decorView).filterIsInstance<EditText>()
+                .single { it.hint.toString() == activity.getString(R.string.habit_name) }
+            name.setText("Unsaved reading")
+            val next = descendants(activity.window.decorView).first { it.contentDescription?.toString() == activity.getString(R.string.hd_next) }
+            assertTrue(next.performClick())
+            drainRepository()
+            val state = Bundle()
+            ctrl.saveInstanceState(state).pause().stop().destroy()
+            val expected = java.time.YearMonth.now().plusMonths(1)
+            assertEquals(expected.year, state.getInt("year"))
+            assertEquals(expected.monthValue, state.getInt("month"))
+            val rotated = Robolectric.buildActivity(HabitDetailActivity::class.java, intent).create(state).start().resume().visible()
+            drainRepository(); drainRepository()
+            val editor = descendants(rotated.get().window.decorView).filterIsInstance<EditText>()
+                .single { it.hint.toString() == rotated.get().getString(R.string.habit_name) }
+            assertEquals("Unsaved reading", editor.text.toString())
+            val restored = Bundle()
+            rotated.saveInstanceState(restored)
+            assertEquals(state.getInt("year"), restored.getInt("year"))
+            assertEquals(state.getInt("month"), restored.getInt("month"))
+            assertEquals("Reading", repo.db.habits().single { it.id == id }.name)
+            rotated.pause().stop().destroy()
+        }
+    }
+
     private fun bootDetailWithUnlimitedChecklist() {
         val app = RuntimeEnvironment.getApplication()
         val db = TaskRepo.get(app).db
