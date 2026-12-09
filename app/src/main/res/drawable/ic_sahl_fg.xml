@@ -1,13 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Signature Gold Seal Frame -->
-    <path android:pathData="M37,19h34a18,18 0,0 1,18 18v34a18,18 0,0 1,-18 18h-34a18,18 0,0 1,-18 -18v-34a18,18 0,0 1,18 -18z" android:strokeWidth="2.4" android:strokeAlpha="0.92" android:fillColor="#00000000" android:strokeColor="#D4AF37" />
-    <path android:pathData="M54,16.8a2.2,2.2 0,1 1,0 4.4a2.2,2.2 0,1 1,0 -4.4z" android:fillColor="#F7D36A" />
-    <!-- Sahl Tasks Check Circle Glyph -->
-    <path android:pathData="M54,34a20,20 0,1 1,0 40a20,20 0,1 1,0 -40z" android:fillColor="#00000000" android:strokeColor="#FFF8E7" android:strokeWidth="3.6" android:strokeLineCap="round" android:strokeLineJoin="round" />
-    <path android:pathData="M45,54.5l6.5,6.5l13,-14" android:fillColor="#00000000" android:strokeColor="#F5C84C" android:strokeWidth="4.4" android:strokeLineCap="round" android:strokeLineJoin="round" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M39,23H69Q85,23 85,39V69Q85,85 69,85H39Q23,85 23,69V39Q23,23 39,23Z" android:fillColor="#00000000" android:strokeColor="#D4A359" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M36,42L41,47L49,37 M55,42H71 M36,55L41,60L49,50 M55,55H71 M36,68L41,73L49,63 M55,68H71" android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="3.5" android:strokeLineCap="round" android:strokeLineJoin="round" />
 </vector>
