@@ -1,7 +1,6 @@
 package com.sahl.tasks
 
 import android.app.Activity
-import android.text.InputType
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -185,39 +184,20 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
         ))
     }
     fun createHabit() {
-        val box = LinearLayout(activity).apply { orientation = VERTICAL }
-        val name = SahlUi.field(activity, text(R.string.habit_name), p)
-        val target = SahlUi.field(activity, text(R.string.habit_target), p).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER; setText("1")
-        }
-        var frequency = HabitFrequency.DAILY
-        var goal = HabitGoal.CHECK
-        val frequencyRow = LinearLayout(activity).apply { orientation = VERTICAL }
-        val goalRow = LinearLayout(activity).apply { orientation = VERTICAL }
-        fun choices() {
-            frequencyRow.removeAllViews(); goalRow.removeAllViews()
-            listOf(HabitFrequency.DAILY to R.string.habit_daily, HabitFrequency.WEEKDAYS to R.string.habit_weekdays,
-                HabitFrequency.WEEKLY_TARGET to R.string.habit_weekly).forEach { (f, label) ->
-                frequencyRow.addView(SahlUi.chip(activity, text(label), R.drawable.ic_calendar, p, frequency == f) { frequency = f; choices() })
-            }
-            listOf(HabitGoal.CHECK to R.string.habit_check, HabitGoal.COUNT to R.string.habit_count).forEach { (g, label) ->
-                goalRow.addView(SahlUi.chip(activity, text(label), R.drawable.ic_check, p, goal == g) { goal = g; choices() })
-            }
-            SahlUi.applyFont(box)
-        }
-        box.addView(name); box.addView(frequencyRow); box.addView(goalRow); box.addView(target)
-        box.addView(SahlUi.label(activity, text(R.string.habit_frequency_note), p))
-        choices()
-        SahlUi.bottomSheet(activity, text(R.string.habit_create), ScrollView(activity).apply { addView(box) }, listOf(
+        val initial = Habit(Ids.uuid(), "", weekdaysCsv = "1,2,3,4,5", colorHex = "#0D9488")
+        val editor = HabitEditor(activity, p, initial)
+        lateinit var sheet: android.app.Dialog
+        sheet = SahlUi.bottomSheet(activity, text(R.string.habit_create), editor, listOf(
             SahlUi.Action(text(R.string.cancel)),
-            SahlUi.Action(text(R.string.save), primary = true) {
-                val title = name.text.toString().trim()
-                if (title.isNotEmpty()) {
+            SahlUi.Action(text(R.string.save), primary = true, dismiss = false) {
+                editor.read(initial)?.let { habit ->
+                    sheet.dismiss()
                     val stamp = repo.stamp()
-                    val habit = Habit(Ids.uuid(), title, frequencyType = frequency, weekdaysCsv = "1,2,3,4,5",
-                        goalType = goal, targetCount = target.text.toString().toIntOrNull()?.coerceAtLeast(1) ?: 1,
-                        createdAt = stamp, updatedAt = stamp)
-                    repo.saveHabit(habit) { showArchived = false; onMutated(); reload() }
+                    repo.saveHabit(habit.copy(createdAt = stamp, updatedAt = stamp)) {
+                        showArchived = false
+                        onMutated()
+                        reload()
+                    }
                 }
             }
         ))

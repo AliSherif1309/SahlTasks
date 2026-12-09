@@ -103,7 +103,8 @@ class LaunchSmokeTest {
             SahlUi.prefs(app).edit().putString("lang", lang).putString("theme", theme).commit()
             val repo = TaskRepo.get(app)
             val id = Ids.uuid()
-            repo.db.upsert(Habit(id, "Reading", notes = "Original notes", goalType = HabitGoal.COUNT, targetCount = 3))
+            repo.db.upsert(Habit(id, "Reading", notes = "Original notes", goalType = HabitGoal.COUNT,
+                targetCount = 3, colorHex = "#123456", reminderTimeMin = 480, prayerAnchor = "fajr"))
             repo.db.upsert(HabitLog(id, Fmt.today(), 1, updatedAt = 1))
             val intent = Intent(app, HabitDetailActivity::class.java).putExtra(HabitDetailActivity.EXTRA_HABIT_ID, id)
             val ctrl = Robolectric.buildActivity(HabitDetailActivity::class.java, intent).setup()
@@ -112,8 +113,43 @@ class LaunchSmokeTest {
             assertTrue(descendants(activity.window.decorView).filterIsInstance<TextView>().any {
                 it.text.toString() == activity.getString(R.string.hd_current)
             })
-            val name = descendants(activity.window.decorView).filterIsInstance<EditText>()
+            val root = activity.window.decorView
+            assertTrue(descendants(root).filterIsInstance<TextView>().any { it.text.toString() == "Reading" })
+            val cell = descendants(root).filterIsInstance<TextView>().first {
+                it.contentDescription?.toString()?.endsWith(activity.getString(R.string.hd_partial)) == true
+            }
+            assertEquals(android.view.Gravity.CENTER, cell.gravity)
+            assertEquals(0, cell.paddingLeft)
+            assertEquals(0, cell.paddingRight)
+
+            fun tagged(tag: String) = descendants(root).single { it.tag == tag }
+            fun tapDescription(id: Int) {
+                assertTrue(descendants(root).single { it.contentDescription?.toString() == activity.getString(id) }.performClick())
+            }
+            val name = descendants(root).filterIsInstance<EditText>()
                 .single { it.hint.toString() == activity.getString(R.string.habit_name) }
+            assertTrue(!name.isShown)
+            tapDescription(R.string.hd_edit)
+            assertTrue(name.isShown)
+            assertEquals(View.GONE, tagged("habit_weekday_picker").visibility)
+            assertEquals(View.GONE, tagged("habit_weekly_picker").visibility)
+            assertEquals(View.VISIBLE, tagged("habit_count_picker").visibility)
+            assertTrue(descendants(root).single {
+                it.contentDescription?.toString() == activity.getString(R.string.hd_custom_color)
+            }.isSelected)
+
+            clickLabel(root, activity.getString(R.string.hd_weekly))
+            assertEquals(View.VISIBLE, tagged("habit_weekly_picker").visibility)
+            clickLabel(root, activity.getString(R.string.hd_custom_weekdays))
+            assertEquals(View.VISIBLE, tagged("habit_weekday_picker").visibility)
+            assertEquals(View.GONE, tagged("habit_weekly_picker").visibility)
+            val monday = java.time.DayOfWeek.MONDAY.getDisplayName(java.time.format.TextStyle.FULL, activity.resources.configuration.locales[0])
+            assertTrue(descendants(tagged("habit_weekday_picker")).single { it.contentDescription?.toString() == monday }.performClick())
+
+            clickLabel(root, activity.getString(R.string.hd_check_off))
+            assertEquals(View.GONE, tagged("habit_count_picker").visibility)
+            tapDescription(R.string.clear)
+            assertTrue(descendants(root).filterIsInstance<TextView>().any { it.text.toString() == activity.getString(R.string.hd_no_reminder) })
             name.setText("Unsaved reading")
             val next = descendants(activity.window.decorView).first { it.contentDescription?.toString() == activity.getString(R.string.hd_next) }
             assertTrue(next.performClick())
@@ -128,6 +164,12 @@ class LaunchSmokeTest {
             val editor = descendants(rotated.get().window.decorView).filterIsInstance<EditText>()
                 .single { it.hint.toString() == rotated.get().getString(R.string.habit_name) }
             assertEquals("Unsaved reading", editor.text.toString())
+            assertTrue(editor.isShown)
+            val rotatedRoot = rotated.get().window.decorView
+            val days = descendants(rotatedRoot).single { it.tag == "habit_weekday_picker" }
+            assertEquals(View.VISIBLE, days.visibility)
+            assertTrue(descendants(days).single { it.contentDescription?.toString() == monday }.isSelected)
+            assertEquals(View.GONE, descendants(rotatedRoot).single { it.tag == "habit_count_picker" }.visibility)
             val restored = Bundle()
             rotated.saveInstanceState(restored)
             assertEquals(state.getInt("year"), restored.getInt("year"))
@@ -170,8 +212,17 @@ class LaunchSmokeTest {
             val fab = descendants(activity.window.decorView).single { it.contentDescription?.toString() == activity.getString(R.string.habit_create) }
             assertEquals(View.VISIBLE, fab.visibility)
             assertTrue(fab.performClick())
-            assertTrue(ShadowDialog.getLatestDialog().isShowing)
-            ShadowDialog.getLatestDialog().dismiss()
+            val sheet = ShadowDialog.getLatestDialog()
+            assertTrue(sheet.isShowing)
+            val sheetRoot = requireNotNull(sheet.window).decorView
+            assertEquals(View.GONE, descendants(sheetRoot).single { it.tag == "habit_count_picker" }.visibility)
+            clickLabel(sheetRoot, activity.getString(R.string.habit_count))
+            assertEquals(View.VISIBLE, descendants(sheetRoot).single { it.tag == "habit_count_picker" }.visibility)
+            clickLabel(sheetRoot, activity.getString(R.string.hd_no_reminder))
+            val timePicker = ShadowDialog.getLatestDialog()
+            assertTrue(timePicker is android.app.TimePickerDialog)
+            timePicker.dismiss()
+            sheet.dismiss()
             ctrl.pause().stop().destroy()
             repo.db.upsert(check.copy(deletedAt = 1)); repo.db.upsert(count.copy(deletedAt = 1))
         }

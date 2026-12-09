@@ -1,214 +1,649 @@
 package com.sahl.tasks
 
+import android.app.Activity
+import android.app.TimePickerDialog
+import android.content.Context
+import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
+import java.text.NumberFormat
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.DecimalStyle
-import java.util.Locale
+import java.time.format.TextStyle
 
-/** Platform calendar and explicit-save habit editor; unsaved fields survive recreation. */
+private const val HABIT_EMERALD = 0xFF0D9488.toInt()
+private const val HABIT_GOLD = 0xFFD4A359.toInt()
+
+private fun Context.habitColumn() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+private fun Context.habitRow() = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+private fun Context.habitDp(value: Int) = SahlUi.dp(this, value)
+private fun Context.habitNumber(value: Int) =
+    NumberFormat.getIntegerInstance(resources.configuration.locales[0]).apply { isGroupingUsed = false }.format(value)
+
+private fun tint(color: Int, alpha: Int) = (color and 0x00FFFFFF) or (alpha shl 24)
+
 class HabitDetailActivity : SahlActivity() {
     companion object { const val EXTRA_HABIT_ID = "habit_id" }
+
     private lateinit var repo: TaskRepo
     private lateinit var body: LinearLayout
+    private lateinit var title: TextView
+    private lateinit var accent: View
+    private lateinit var editButton: View
     private lateinit var history: LinearLayout
     private lateinit var form: LinearLayout
-    private val fields = linkedMapOf<String, EditText>()
+    private lateinit var scroll: ScrollView
+    private var editor: HabitEditor? = null
     private var habit: Habit? = null
     private var month = YearMonth.now()
-    private var frequency = HabitFrequency.DAILY
-    private var goal = HabitGoal.CHECK
-    private var saved: Bundle? = null
-    private val locale: Locale get() = resources.configuration.locales[0]
-    private fun number(value: Int) = java.text.NumberFormat.getIntegerInstance(locale).format(value)
-    private fun label(id: Int) = getString(id)
-    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    private fun action(parent: LinearLayout, text: String, run: () -> Unit) {
-        parent.addView(SahlUi.chip(this, text, R.drawable.ic_edit, p, onClick = run))
-    }
+    private var editing = false
+    private val locale get() = resources.configuration.locales[0]
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         repo = TaskRepo.get(this)
-        saved = savedInstanceState
-        month = runCatching { YearMonth.of(savedInstanceState!!.getInt("year"), savedInstanceState.getInt("month")) }.getOrDefault(YearMonth.now())
-        body = column().apply { setBackgroundColor(p.bg); setPadding(dp(14), dp(8), dp(14), dp(24)) }
-        body.addView(SahlUi.iconButton(this, R.drawable.ic_back, label(R.string.back), p) { finish() })
-        body.addView(SahlUi.label(this, label(R.string.hd_title), p, 20f, bold = true))
-        history = column(); form = column()
-        body.addView(history); body.addView(form)
-        // Shared SahlActivity follows the task editor's edge-to-edge, IME and isolated back handling.
-        setRoot(ScrollView(this).apply { addView(body) })
+        savedInstanceState?.let { month = YearMonth.of(it.getInt("year"), it.getInt("month")) }
+        editing = savedInstanceState?.getBoolean("editing") == true
+        title = SahlUi.label(this, "", p, 21f, bold = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        }
+        accent = View(this)
+        editButton = SahlUi.iconButton(this, R.drawable.ic_edit, getString(R.string.hd_edit), p) {
+            setEditing(!editing)
+        }.apply { visibility = View.INVISIBLE }
+        val header = habitRow().apply {
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            addView(SahlUi.iconButton(this@HabitDetailActivity, R.drawable.ic_arrow_back, getString(R.string.back), p) { finish() })
+            addView(accent, SahlUi.lp(dp(8), dp(8), start = dp(6), end = dp(8)))
+            addView(title, SahlUi.lp(0, WRAP_CONTENT, 1f))
+            addView(editButton)
+        }
+        history = habitColumn()
+        form = habitColumn().apply { visibility = View.GONE }
+        body = habitColumn().apply {
+            setPadding(dp(14), dp(6), dp(14), dp(24))
+            addView(history)
+            addView(form, SahlUi.lp(top = dp(16)))
+        }
+        scroll = ScrollView(this).apply { addView(body) }
+        setRoot(habitColumn().apply {
+            setBackgroundColor(p.bg)
+            isFocusableInTouchMode = true
+            addView(header)
+            addView(scroll, SahlUi.lp(MATCH_PARENT, 0, 1f))
+        })
         val id = intent.getStringExtra(EXTRA_HABIT_ID) ?: return finish()
         repo.io({ it.habits().firstOrNull { h -> h.id == id } }, { loaded ->
-            if (isDestroyed) return@io
+            if (isDestroyed || isFinishing) return@io
             if (loaded == null) { finish(); return@io }
             habit = loaded
-            buildForm(loaded)
+            updateHeader(loaded)
+            buildForm(loaded, savedInstanceState?.getBundle("editor"))
+            setEditing(editing, moveScroll = false)
             reloadHistory()
         })
     }
-    private fun field(key: String, title: Int, value: String, numeric: Boolean = false, multiline: Boolean = false) {
-        form.addView(SahlUi.label(this, label(title), p, 13f, color = p.muted))
-        val edit = SahlUi.field(this, label(title), p, multiline = multiline).apply {
-            if (numeric) inputType = InputType.TYPE_CLASS_NUMBER
-            setText(saved?.getString(key) ?: value)
-        }
-        fields[key] = edit
-        form.addView(edit, SahlUi.lp(bottom = dp(8)))
+
+    private fun updateHeader(h: Habit) {
+        title.text = h.name
+        accent.background = SahlUi.oval(SahlUi.parseColor(h.colorHex, HABIT_EMERALD))
+        editButton.visibility = View.VISIBLE
     }
-    private fun buildForm(h: Habit) {
-        frequency = saved?.getString("frequency")?.let { runCatching { HabitFrequency.valueOf(it) }.getOrNull() } ?: h.frequencyType
-        goal = saved?.getString("goal")?.let { runCatching { HabitGoal.valueOf(it) }.getOrNull() } ?: h.goalType
-        field("name", R.string.habit_name, h.name)
-        field("notes", R.string.hd_notes, h.notes, multiline = true)
-        val selectors = column()
-        fun renderSelectors() {
-            selectors.removeAllViews()
-            action(selectors, label(R.string.hd_frequency) + ": " + frequencyLabel(frequency)) {
-                SahlUi.optionsSheet(this, label(R.string.hd_frequency), HabitFrequency.values().map { f ->
-                    SahlUi.Option(frequencyLabel(f), R.drawable.ic_calendar, frequency == f) { frequency = f; renderSelectors() }
-                })
-            }
-            action(selectors, label(R.string.hd_goal) + ": " + label(if (goal == HabitGoal.CHECK) R.string.habit_check else R.string.habit_count)) {
-                SahlUi.optionsSheet(this, label(R.string.hd_goal), HabitGoal.values().map { g ->
-                    SahlUi.Option(label(if (g == HabitGoal.CHECK) R.string.habit_check else R.string.habit_count), R.drawable.ic_check, goal == g) { goal = g; renderSelectors() }
-                })
-            }
-            SahlUi.applyFont(selectors)
-        }
-        form.addView(selectors); renderSelectors()
-        field("weekdays", R.string.hd_weekdays, h.weekdaysCsv)
-        field("weekly", R.string.hd_weekly_target, h.weeklyTarget.toString(), numeric = true)
-        field("target", R.string.habit_target, h.targetCount.toString(), numeric = true)
-        field("unit", R.string.hd_unit, h.unitLabel)
-        field("color", R.string.hd_color, h.colorHex)
-        field("reminder", R.string.hd_reminder, h.reminderTimeMin?.let { String.format(Locale.ROOT, "%02d:%02d", it / 60, it % 60) }.orEmpty())
-        field("prayer", R.string.hd_prayer, h.prayerAnchor)
-        action(form, label(R.string.save)) { save() }
-        action(form, label(if (h.isArchived) R.string.habit_unarchive else R.string.habit_archive)) {
-            repo.archiveHabit(h.id, !h.isArchived) { finish() }
-        }
-        action(form, label(R.string.habit_delete)) {
-            SahlUi.confirm(this, label(R.string.habit_delete), getString(R.string.habit_delete_message, h.name), label(R.string.delete), danger = true) {
-                repo.deleteHabit(h.id) { finish() }
+
+    private fun setEditing(open: Boolean, moveScroll: Boolean = true) {
+        editing = open
+        editButton.isSelected = open
+        editButton.contentDescription = getString(if (open) R.string.hd_close_editor else R.string.hd_edit)
+        form.visibility = if (open) View.VISIBLE else View.GONE
+        if (moveScroll) scroll.post { scroll.smoothScrollTo(0, if (open) form.top else 0) }
+    }
+
+    private fun buildForm(h: Habit, saved: Bundle?) {
+        val inputs = HabitEditor(this, p, h, saved, includeNotes = true)
+        editor = inputs
+        form.addView(SahlUi.card(this, p).apply {
+            addView(SahlUi.label(this@HabitDetailActivity, getString(R.string.hd_edit), p, 18f, bold = true))
+            addView(inputs, SahlUi.lp(top = dp(12)))
+        })
+        val save = action(R.string.hd_save, R.drawable.ic_check, color = 0xFF071F1C.toInt(), fill = HABIT_EMERALD) {
+            val current = habit ?: return@action
+            val updated = inputs.read(current) ?: return@action
+            repo.saveHabit(updated) {
+                if (isDestroyed || isFinishing) return@saveHabit
+                habit = updated
+                updateHeader(updated)
+                setEditing(false)
+                reloadHistory()
             }
         }
-        SahlUi.applyFont(body)
-        saved = null
+        form.addView(save, SahlUi.lp(top = dp(14)))
+        form.addView(habitRow().apply {
+            addView(action(if (h.isArchived) R.string.hd_unarchive else R.string.hd_archive,
+                if (h.isArchived) R.drawable.ic_restore else R.drawable.ic_archive) {
+                repo.archiveHabit(h.id, !h.isArchived) { finish() }
+            }, SahlUi.lp(0, WRAP_CONTENT, 1f, end = dp(4)))
+            addView(action(R.string.delete, R.drawable.ic_delete, color = p.red, border = p.red) {
+                val name = habit?.name ?: h.name
+                SahlUi.bottomSheet(this@HabitDetailActivity, getString(R.string.habit_delete),
+                    SahlUi.label(this@HabitDetailActivity, getString(R.string.habit_delete_message, name), p), listOf(
+                        SahlUi.Action(getString(R.string.cancel)),
+                        SahlUi.Action(getString(R.string.delete), primary = true, danger = true) {
+                            repo.deleteHabit(h.id) { finish() }
+                        }
+                    )
+                )
+            }, SahlUi.lp(0, WRAP_CONTENT, 1f, start = dp(4)))
+        }, SahlUi.lp(top = dp(8)))
+        SahlUi.applyFont(form)
     }
-    private fun frequencyLabel(f: HabitFrequency) = label(when (f) {
-        HabitFrequency.DAILY -> R.string.habit_daily
-        HabitFrequency.WEEKDAYS -> R.string.hd_custom_weekdays
-        HabitFrequency.WEEKLY_TARGET -> R.string.hd_weekly
-    })
-    private fun value(key: String) = fields.getValue(key).text.toString().trim()
-    private fun save() {
-        val h = habit ?: return
-        fun invalid(key: String): Boolean { fields.getValue(key).error = label(R.string.hd_invalid); return false }
-        if (value("name").isBlank()) { invalid("name"); return }
-        val weekdays = value("weekdays").split(',').filter { it.isNotBlank() }.map { it.trim().toIntOrNull() }
-        if (frequency == HabitFrequency.WEEKDAYS && (weekdays.isEmpty() || weekdays.any { it == null || it !in 1..7 })) { invalid("weekdays"); return }
-        val weekly = value("weekly").toIntOrNull()
-        val target = value("target").toIntOrNull()
-        if (weekly == null || weekly !in 1..7) { invalid("weekly"); return }
-        if (target == null || target < 1) { invalid("target"); return }
-        if (!Regex("#[0-9a-fA-F]{6}").matches(value("color"))) { invalid("color"); return }
-        val clock = value("reminder")
-        val parts = clock.split(':').map { it.toIntOrNull() }
-        val minutes = if (clock.isEmpty()) null else if (parts.size == 2 && parts[0] != null && parts[1] != null && parts[0]!! in 0..23 && parts[1]!! in 0..59) parts[0]!! * 60 + parts[1]!! else { invalid("reminder"); return }
-        val prayer = value("prayer").lowercase(Locale.ROOT)
-        if (prayer !in listOf("", "fajr", "dhuhr", "asr", "maghrib", "isha")) { invalid("prayer"); return }
-        val updated = h.copy(name = value("name"), notes = value("notes"), frequencyType = frequency,
-            weekdaysCsv = weekdays.filterNotNull().distinct().sorted().joinToString(","), weeklyTarget = weekly,
-            goalType = goal, targetCount = target, unitLabel = value("unit"), colorHex = value("color"), reminderTimeMin = minutes, prayerAnchor = prayer)
-        repo.saveHabit(updated) { habit = updated; reloadHistory() }
+
+    private fun action(label: Int, icon: Int, color: Int = p.ink, fill: Int = p.surface,
+        border: Int = p.ring, onClick: () -> Unit) = TextView(this).apply {
+        text = getString(label)
+        textSize = 14f
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        setTextColor(color)
+        gravity = Gravity.CENTER
+        minHeight = dp(50)
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        val vector = requireNotNull(getDrawable(icon)).mutate().apply { setTint(color) }
+        setCompoundDrawablesRelativeWithIntrinsicBounds(vector, null, null, null)
+        compoundDrawablePadding = dp(6)
+        background = SahlUi.ripple(SahlUi.shape(fill, dp(16), dp(1), border), color, dp(16))
+        isFocusable = true
+        setOnClickListener { onClick() }
     }
+
     private fun reloadHistory() {
         val h = habit ?: return
         repo.io({ it.habitLogs(h.id) }, { logs ->
-            if (isDestroyed) return@io
+            if (isDestroyed || isFinishing || habit !== h) return@io
+            val today = LocalDate.now()
+            val stats = HabitEngine.stats(h, logs, today)
             history.removeAllViews()
-            val stats = HabitEngine.stats(h, logs, LocalDate.now())
-            val values = listOf(R.string.hd_current to number(stats.currentStreak), R.string.hd_best to number(stats.bestStreak),
-                R.string.hd_total to number(stats.totalCompletions), R.string.hd_rate to java.text.NumberFormat.getPercentInstance(locale).format(stats.completionRate30d))
-            values.chunked(2).forEach { pair ->
-                val row = LinearLayout(this)
-                pair.forEach { (title, value) ->
-                    val card = SahlUi.card(this, p)
-                    card.addView(SahlUi.label(this, label(title), p, 12f))
-                    card.addView(SahlUi.label(this, value, p, 20f, bold = true))
-                    row.addView(card, SahlUi.lp(0, WRAP_CONTENT, 1f, end = dp(4), bottom = dp(4)))
-                }
-                history.addView(row)
-            }
-            val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-            header.addView(SahlUi.iconButton(this, R.drawable.ic_back, label(R.string.hd_previous), p) { month = month.minusMonths(1); reloadHistory() })
-            header.addView(SahlUi.label(this, month.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale).withDecimalStyle(DecimalStyle.of(locale))), p, 18f, bold = true), SahlUi.lp(0, WRAP_CONTENT, 1f))
-            header.addView(SahlUi.iconButton(this, R.drawable.ic_chevron_right, label(R.string.hd_next), p) { month = month.plusMonths(1); reloadHistory() })
-            history.addView(header)
-            val weekdays = LinearLayout(this)
-            for (day in java.time.DayOfWeek.values()) weekdays.addView(SahlUi.label(this, day.getDisplayName(java.time.format.TextStyle.NARROW, locale), p).apply { gravity = Gravity.CENTER }, SahlUi.lp(0, dp(32), 1f))
-            history.addView(weekdays)
-            HabitEngine.calendar(h, logs, month.year, month.monthValue, LocalDate.now()).forEach { week ->
-                val row = LinearLayout(this)
-                week.forEach { cell ->
-                    val view = SahlUi.label(this, cell?.let { number(it.date.dayOfMonth) }.orEmpty(), p, 15f).apply {
-                        gravity = Gravity.CENTER
-                        if (cell != null) {
-                            val color = statusColor(cell.status)
-                            setTextColor(color)
-                            background = SahlUi.shape(p.surface, dp(8), dp(if (cell.status == HabitDayStatus.DONE) 3 else 1), color)
-                            alpha = if (cell.status == HabitDayStatus.FUTURE) 0.45f else 1f
-                            contentDescription = Fmt.date(this@HabitDetailActivity, cell.date.toEpochDay()) + ", " + label(statusLabel(cell.status))
-                            if (cell.date <= LocalDate.now()) setOnClickListener { checkIn(h, logs, cell.date) }
-                        }
-                    }
-                    row.addView(view, SahlUi.lp(0, dp(44), 1f, end = dp(2), bottom = dp(2)))
-                }
-                history.addView(row)
-            }
-            HabitDayStatus.values().forEach { state -> history.addView(SahlUi.label(this, label(statusLabel(state)), p, 12f, color = statusColor(state))) }
+            history.addView(habitRow().apply {
+                addStat(R.string.hd_current, habitNumber(stats.currentStreak), R.drawable.ic_habit_streak, HABIT_GOLD)
+                addStat(R.string.hd_best, habitNumber(stats.bestStreak), R.drawable.ic_star, HABIT_GOLD)
+            })
+            history.addView(habitRow().apply {
+                addStat(R.string.hd_total, habitNumber(stats.totalCompletions), R.drawable.ic_done_all, HABIT_EMERALD)
+                addStat(R.string.hd_rate, NumberFormat.getPercentInstance(locale).format(stats.completionRate30d),
+                    R.drawable.ic_calendar, HABIT_EMERALD)
+            }, SahlUi.lp(top = dp(8)))
+            history.addView(calendar(h, logs, today), SahlUi.lp(top = dp(14)))
             SahlUi.applyFont(history)
         })
     }
-    private fun statusColor(s: HabitDayStatus): Int = when (s) {
-        HabitDayStatus.DONE -> p.green
-        HabitDayStatus.PARTIAL -> p.gold
-        HabitDayStatus.MISSED -> p.red
-        HabitDayStatus.NOT_SCHEDULED -> p.muted
-        HabitDayStatus.FUTURE -> p.ink
+
+    private fun LinearLayout.addStat(label: Int, value: String, icon: Int, accentColor: Int) {
+        val card = SahlUi.card(this@HabitDetailActivity, p, 12).apply {
+            background = SahlUi.shape(p.surface, dp(16), dp(1), p.ring)
+            val badge = FrameLayout(this@HabitDetailActivity).apply {
+                background = SahlUi.shape(tint(accentColor, 38), dp(10))
+                addView(SahlUi.icon(this@HabitDetailActivity, icon, accentColor),
+                    FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+            }
+            addView(badge, SahlUi.lp(dp(34), dp(34)))
+            addView(SahlUi.label(this@HabitDetailActivity, value, p, 24f, bold = true), SahlUi.lp(top = dp(3)))
+            addView(SahlUi.label(this@HabitDetailActivity, getString(label), p, 12f, color = p.muted))
+        }
+        addView(card, SahlUi.lp(0, MATCH_PARENT, 1f, start = if (childCount == 0) 0 else dp(8)))
     }
-    private fun statusLabel(s: HabitDayStatus) = when (s) {
+
+    private fun calendar(h: Habit, logs: List<HabitLog>, today: LocalDate): LinearLayout {
+        val title = SahlUi.label(this, "", p, 18f, bold = true).apply { textAlignment = View.TEXT_ALIGNMENT_CENTER }
+        val grid = habitColumn()
+        fun render() {
+            title.text = month.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale).withDecimalStyle(DecimalStyle.of(locale)))
+            grid.removeAllViews()
+            HabitEngine.calendar(h, logs, month.year, month.monthValue, today).forEach { week ->
+                grid.addView(habitRow().apply {
+                    week.forEach { cell ->
+                        val tile = cell?.let {
+                            val highlight = it.date == today
+                            val (fill, border) = dayColors(it.status)
+                            SahlUi.label(this@HabitDetailActivity, habitNumber(it.date.dayOfMonth), p, 15f,
+                                bold = highlight || it.status == HabitDayStatus.DONE,
+                                color = if (border == Color.TRANSPARENT && !highlight) p.muted else p.ink).apply {
+                                gravity = Gravity.CENTER
+                                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                                setPadding(0, 0, 0, 0)
+                                setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                                val tileBackground = SahlUi.shape(fill, dp(10), dp(1), border)
+                                background = if (highlight) android.graphics.drawable.LayerDrawable(arrayOf(
+                                    SahlUi.shape(p.surface, dp(12), dp(1), p.ink), tileBackground
+                                )).apply { setLayerInset(1, dp(3), dp(3), dp(3), dp(3)) } else tileBackground
+                                contentDescription = getString(R.string.hd_day_status,
+                                    Fmt.date(this@HabitDetailActivity, it.date.toEpochDay()), getString(statusLabel(it.status)))
+                                if (it.date <= today) {
+                                    isFocusable = true
+                                    setOnClickListener { checkIn(h, logs, it.date) }
+                                }
+                            }
+                        }
+                        // The weight supplies the available column width before the child is measured.
+                        val slot = object : FrameLayout(this@HabitDetailActivity) {
+                            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                                val side = (MeasureSpec.getSize(widthMeasureSpec) - dp(4)).coerceIn(0, dp(52))
+                                tile?.layoutParams?.apply { width = side; height = side }
+                                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(side + dp(4), MeasureSpec.EXACTLY))
+                            }
+                        }
+                        if (tile != null) slot.addView(tile, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
+                        addView(slot, SahlUi.lp(0, WRAP_CONTENT, 1f))
+                    }
+                })
+            }
+            SahlUi.applyFont(grid)
+        }
+        val card = SahlUi.card(this, p, 10)
+        card.addView(habitRow().apply {
+            addView(SahlUi.iconButton(this@HabitDetailActivity, R.drawable.ic_chevron_left, getString(R.string.hd_previous), p) {
+                month = month.minusMonths(1); render()
+            })
+            addView(title, SahlUi.lp(0, WRAP_CONTENT, 1f))
+            addView(SahlUi.iconButton(this@HabitDetailActivity, R.drawable.ic_chevron_right, getString(R.string.hd_next), p) {
+                month = month.plusMonths(1); render()
+            })
+        })
+        card.addView(habitRow().apply {
+            DayOfWeek.values().forEach { day ->
+                addView(SahlUi.label(this@HabitDetailActivity, day.getDisplayName(TextStyle.NARROW, locale), p, 12f, color = p.muted).apply {
+                    gravity = Gravity.CENTER
+                    textAlignment = View.TEXT_ALIGNMENT_CENTER
+                }, SahlUi.lp(0, dp(32), 1f))
+            }
+        })
+        card.addView(grid)
+        card.addView(habitRow().apply {
+            gravity = Gravity.CENTER
+            listOf(HabitDayStatus.DONE, HabitDayStatus.PARTIAL, HabitDayStatus.MISSED).forEachIndexed { index, status ->
+                addView(View(this@HabitDetailActivity).apply { background = SahlUi.oval(dayColors(status).second) },
+                    SahlUi.lp(dp(8), dp(8), start = if (index == 0) 0 else dp(10), end = dp(4)))
+                addView(SahlUi.label(this@HabitDetailActivity, getString(statusLabel(status)), p, 11f, color = p.muted))
+            }
+        }, SahlUi.lp(top = dp(10), bottom = dp(4)))
+        render()
+        return card
+    }
+
+    private fun dayColors(status: HabitDayStatus): Pair<Int, Int> = when (status) {
+        HabitDayStatus.DONE -> tint(HABIT_EMERALD, 56) to HABIT_EMERALD
+        HabitDayStatus.PARTIAL -> tint(HABIT_GOLD, 51) to HABIT_GOLD
+        HabitDayStatus.MISSED -> tint(p.red, 36) to tint(p.red, 155)
+        HabitDayStatus.FUTURE, HabitDayStatus.NOT_SCHEDULED -> p.surfaceAlt to Color.TRANSPARENT
+    }
+
+    private fun statusLabel(status: HabitDayStatus) = when (status) {
         HabitDayStatus.DONE -> R.string.hd_done
         HabitDayStatus.PARTIAL -> R.string.hd_partial
         HabitDayStatus.MISSED -> R.string.hd_missed
         HabitDayStatus.NOT_SCHEDULED -> R.string.hd_not_scheduled
         HabitDayStatus.FUTURE -> R.string.hd_future
     }
+
     private fun checkIn(h: Habit, logs: List<HabitLog>, date: LocalDate) {
         val log = logs.firstOrNull { it.epochDay == date.toEpochDay() }
         val value = log?.value ?: 0
-        if (h.goalType == HabitGoal.CHECK) repo.setHabitLog(h.id, date.toEpochDay(), if (value > 0) 0 else 1, log?.note.orEmpty()) { reloadHistory() }
+        fun update(count: Int) {
+            repo.setHabitLog(h.id, date.toEpochDay(), count, log?.note.orEmpty()) { reloadHistory() }
+        }
+        if (h.goalType == HabitGoal.CHECK) update(if (value > 0) 0 else 1)
         else {
-            val count = SahlUi.field(this, label(R.string.hd_count), p).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(value.toString()) }
-            SahlUi.bottomSheet(this, Fmt.date(this, date.toEpochDay()), count, listOf(SahlUi.Action(label(R.string.cancel)), SahlUi.Action(label(R.string.save), primary = true) {
-                count.text.toString().toIntOrNull()?.takeIf { it >= 0 }?.let { n -> repo.setHabitLog(h.id, date.toEpochDay(), n, log?.note.orEmpty()) { reloadHistory() } }
-            }))
+            var count = value
+            val picker = HabitStepper(this, p, R.string.hd_count, count, 0..Int.MAX_VALUE, editable = true) { count = it }
+            SahlUi.bottomSheet(this, Fmt.date(this, date.toEpochDay()), picker, listOf(
+                SahlUi.Action(getString(R.string.cancel)),
+                SahlUi.Action(getString(R.string.save), primary = true) { update(count) }
+            ))
         }
     }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putInt("year", month.year); outState.putInt("month", month.monthValue)
-        outState.putString("frequency", frequency.name); outState.putString("goal", goal.name)
-        fields.forEach { (key, edit) -> outState.putString(key, edit.text.toString()) }
+        outState.putInt("year", month.year)
+        outState.putInt("month", month.monthValue)
+        outState.putBoolean("editing", editing)
+        editor?.let { outState.putBundle("editor", it.state()) }
+    }
+}
+
+/** Same controls and validation for editing an existing habit and creating a new one. */
+internal class HabitEditor(
+    private val activity: Activity,
+    private val p: SahlUi.Palette,
+    initial: Habit,
+    saved: Bundle? = null,
+    includeNotes: Boolean = false,
+) : LinearLayout(activity) {
+    private val locale get() = activity.resources.configuration.locales[0]
+    private var frequency = saved?.getString("frequency")?.let(HabitFrequency::valueOf) ?: initial.frequencyType
+    private var goal = saved?.getString("goal")?.let(HabitGoal::valueOf) ?: initial.goalType
+    private val weekdays = (saved?.getIntArray("days")?.toList()
+        ?: initial.weekdaysCsv.split(',').mapNotNull { it.trim().toIntOrNull()?.takeIf { day -> day in 1..7 } }).toMutableSet()
+    private var weekly = saved?.getInt("weekly") ?: initial.weeklyTarget.coerceIn(1, 7)
+    private var target = saved?.getInt("target") ?: initial.targetCount.coerceAtLeast(1)
+    private var color = saved?.getString("color") ?: initial.colorHex
+    private var reminder = if (saved == null) initial.reminderTimeMin?.takeIf { it in 0..1439 }
+        else saved.getInt("reminder", -1).takeIf { it >= 0 }
+    private var prayer = saved?.getString("prayer") ?: initial.prayerAnchor
+    private val name = input(R.string.habit_name, saved?.getString("name") ?: initial.name)
+    private val notes = if (includeNotes) input(R.string.hd_notes, saved?.getString("notes") ?: initial.notes, multiline = true) else null
+    private val unit = input(R.string.hd_unit, saved?.getString("unit") ?: initial.unitLabel)
+    private val weekdayPicker = activity.habitColumn().apply { tag = "habit_weekday_picker" }
+    private val weekdayError = SahlUi.label(activity, activity.getString(R.string.hd_select_day), p, 13f, color = p.red).apply {
+        visibility = View.GONE
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    private val weeklyPicker = HabitStepper(activity, p, R.string.hd_weekly, weekly, 1..7, R.string.hd_days_per_week) { weekly = it }
+        .apply { tag = "habit_weekly_picker" }
+    private val countPicker = activity.habitColumn().apply { tag = "habit_count_picker" }
+    private val reminderRow = activity.habitRow()
+
+    init {
+        orientation = VERTICAL
+        isFocusableInTouchMode = true
+        addInput(R.string.habit_name, name, top = 0)
+        notes?.let { addInput(R.string.hd_notes, it) }
+        addView(heading(R.string.hd_frequency), SahlUi.lp(top = dp(14), bottom = dp(5)))
+        addView(choices(listOf(HabitFrequency.DAILY to R.string.habit_daily,
+            HabitFrequency.WEEKDAYS to R.string.hd_custom_weekdays, HabitFrequency.WEEKLY_TARGET to R.string.hd_weekly), frequency) {
+            frequency = it
+            updateVisibility()
+        })
+        weekdayPicker.addView(weekdayChips())
+        weekdayPicker.addView(weekdayError, SahlUi.lp(top = dp(4)))
+        addView(weekdayPicker, SahlUi.lp(top = dp(6)))
+        addView(weeklyPicker, SahlUi.lp(top = dp(6)))
+        addView(heading(R.string.hd_goal), SahlUi.lp(top = dp(14), bottom = dp(5)))
+        addView(choices(listOf(HabitGoal.CHECK to R.string.hd_check_off, HabitGoal.COUNT to R.string.habit_count), goal) {
+            goal = it
+            updateVisibility()
+        })
+        countPicker.addView(heading(R.string.habit_target), SahlUi.lp(top = dp(8), bottom = dp(5)))
+        countPicker.addView(HabitStepper(activity, p, R.string.habit_target, target, 1..Int.MAX_VALUE, editable = true) { target = it })
+        countPicker.addInput(R.string.hd_unit, unit)
+        addView(countPicker)
+        addView(heading(R.string.hd_color), SahlUi.lp(top = dp(14)))
+        addView(swatches())
+        addView(heading(R.string.hd_reminder), SahlUi.lp(top = dp(14), bottom = dp(5)))
+        addView(reminderRow)
+        renderReminder()
+        addView(heading(R.string.hd_prayer), SahlUi.lp(top = dp(14), bottom = dp(5)))
+        val prayers = listOf("" to R.string.none, "fajr" to R.string.prayer_fajr, "dhuhr" to R.string.prayer_dhuhr,
+            "asr" to R.string.prayer_asr, "maghrib" to R.string.prayer_maghrib, "isha" to R.string.prayer_isha)
+        addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(choices(prayers, prayer, segmented = false) { prayer = it })
+        })
+        updateVisibility()
+        SahlUi.applyFont(this)
+    }
+
+    private fun dp(value: Int) = activity.habitDp(value)
+    private fun heading(id: Int) = SahlUi.label(activity, activity.getString(id), p, 13f, bold = true, color = p.muted)
+    private fun input(id: Int, value: String, multiline: Boolean = false) =
+        SahlUi.field(activity, activity.getString(id), p, multiline).apply { setText(value) }
+
+    private fun LinearLayout.addInput(label: Int, input: EditText, top: Int = dp(10)) {
+        input.id = View.generateViewId()
+        addView(heading(label).apply { labelFor = input.id }, SahlUi.lp(top = top, bottom = dp(4)))
+        addView(input)
+    }
+
+    private fun updateVisibility() {
+        weekdayPicker.visibility = if (frequency == HabitFrequency.WEEKDAYS) View.VISIBLE else View.GONE
+        weeklyPicker.visibility = if (frequency == HabitFrequency.WEEKLY_TARGET) View.VISIBLE else View.GONE
+        countPicker.visibility = if (goal == HabitGoal.COUNT) View.VISIBLE else View.GONE
+    }
+
+    private fun <T> choices(options: List<Pair<T, Int>>, selected: T, segmented: Boolean = true, change: (T) -> Unit): LinearLayout {
+        val row = activity.habitRow()
+        if (segmented) {
+            row.background = SahlUi.shape(p.surfaceAlt, dp(18), dp(1), p.ring)
+            row.setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        fun style(chip: TextView, active: Boolean) {
+            chip.isSelected = active
+            chip.setTextColor(if (active) p.ink else p.muted)
+            chip.background = SahlUi.ripple(SahlUi.shape(if (active) tint(HABIT_EMERALD, 43) else Color.TRANSPARENT,
+                dp(15), dp(1), if (active) HABIT_EMERALD else if (segmented) Color.TRANSPARENT else p.ring), HABIT_EMERALD, dp(15))
+        }
+        options.forEachIndexed { index, (value, label) ->
+            val chip = SahlUi.label(activity, activity.getString(label), p, 13f, bold = true).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                minHeight = dp(44)
+                maxLines = 2
+                val padding = dp(if (segmented) 3 else 13)
+                setPadding(padding, dp(5), padding, dp(5))
+                isFocusable = true
+                style(this, value == selected)
+                setOnClickListener {
+                    for (i in options.indices) style(row.getChildAt(i) as TextView, i == index)
+                    change(value)
+                }
+            }
+            row.addView(chip, SahlUi.lp(if (segmented) 0 else WRAP_CONTENT, WRAP_CONTENT,
+                if (segmented) 1f else 0f, start = if (!segmented && index > 0) dp(6) else 0))
+        }
+        return row
+    }
+
+    private fun weekdayChips() = activity.habitRow().apply {
+        DayOfWeek.values().forEach { day ->
+            val chip = SahlUi.label(activity, day.getDisplayName(TextStyle.NARROW, locale), p, 14f, bold = true).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            val touch = FrameLayout(activity).apply {
+                contentDescription = day.getDisplayName(TextStyle.FULL, locale)
+                isFocusable = true
+                addView(chip, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER))
+            }
+            fun style() {
+                val selected = day.value in weekdays
+                touch.isSelected = selected
+                chip.background = SahlUi.oval(if (selected) tint(HABIT_EMERALD, 46) else p.surfaceAlt,
+                    dp(1), if (selected) HABIT_EMERALD else p.ring)
+            }
+            style()
+            touch.setOnClickListener {
+                if (!weekdays.add(day.value)) weekdays.remove(day.value)
+                if (weekdays.isNotEmpty()) weekdayError.visibility = View.GONE
+                style()
+            }
+            addView(touch, SahlUi.lp(0, dp(44), 1f))
+        }
+    }
+
+    private fun swatches() = activity.habitRow().apply swatchRow@{
+        val palette = listOf(
+            "#0D9488" to R.string.hd_emerald, "#157A86" to R.string.hd_teal,
+            "#D4A359" to R.string.hd_gold, "#B86B12" to R.string.hd_amber,
+            "#BB5752" to R.string.hd_coral, "#5757A9" to R.string.hd_indigo,
+            "#347EAA" to R.string.hd_sky, "#865080" to R.string.hd_plum,
+        )
+        val original = color
+        val options = if (palette.any { it.first.equals(original, true) }) palette
+            else palette + (original to R.string.hd_custom_color)
+        fun style(touch: FrameLayout, hex: String) {
+            val selected = color.equals(hex, true)
+            touch.isSelected = selected
+            val swatch = touch.getChildAt(0)
+            swatch.background = SahlUi.oval(SahlUi.parseColor(hex, HABIT_EMERALD), dp(if (selected) 2 else 0),
+                if (selected) Color.WHITE else Color.TRANSPARENT)
+            touch.getChildAt(1).visibility = if (selected) View.VISIBLE else View.INVISIBLE
+        }
+        options.forEach { (hex, label) ->
+            val touch = FrameLayout(activity).apply {
+                contentDescription = activity.getString(label)
+                isFocusable = true
+                addView(View(activity), FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+                addView(SahlUi.icon(activity, R.drawable.ic_check, Color.WHITE), FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+                setOnClickListener {
+                    color = hex
+                    options.forEachIndexed { index, option -> style(this@swatchRow.getChildAt(index) as FrameLayout, option.first) }
+                }
+            }
+            style(touch, hex)
+            addView(touch, SahlUi.lp(0, dp(44), 1f))
+        }
+    }
+
+    private fun renderReminder() {
+        reminderRow.removeAllViews()
+        val formatted = reminder?.let {
+            val time = java.time.LocalTime.of(it / 60, it % 60)
+            val skeleton = if (android.text.format.DateFormat.is24HourFormat(activity)) "Hm" else "hm"
+            val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton)
+            time.format(DateTimeFormatter.ofPattern(pattern, locale).withDecimalStyle(DecimalStyle.of(locale)))
+        } ?: activity.getString(R.string.hd_no_reminder)
+        val button = SahlUi.sheetRow(activity, p, formatted, R.drawable.ic_time) { pickReminder() }.apply {
+            minimumHeight = dp(48)
+            background = SahlUi.ripple(SahlUi.shape(p.surfaceAlt, dp(14), dp(1), p.ring), p.green, dp(14))
+        }
+        reminderRow.addView(button, SahlUi.lp(0, WRAP_CONTENT, 1f))
+        if (reminder != null) reminderRow.addView(SahlUi.iconButton(activity, R.drawable.ic_close, activity.getString(R.string.clear), p) {
+            reminder = null
+            renderReminder()
+        })
+        SahlUi.applyFont(reminderRow)
+    }
+
+    private fun pickReminder() {
+        val minutes = reminder ?: 9 * 60
+        val theme = if (p.dark) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert
+        val dialog = TimePickerDialog(activity, theme, { _, hour, minute ->
+            reminder = hour * 60 + minute
+            renderReminder()
+        }, minutes / 60, minutes % 60, android.text.format.DateFormat.is24HourFormat(activity))
+        dialog.setTitle(activity.getString(R.string.hd_reminder))
+        dialog.show()
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setTextColor(if (p.dark) 0xFF5CD5C3.toInt() else p.green)
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)?.setTextColor(p.muted)
+        SahlUi.applyFont(dialog.window)
+    }
+
+    fun read(initial: Habit): Habit? {
+        val title = name.text.toString().trim()
+        if (title.isEmpty()) {
+            name.error = activity.getString(R.string.hd_invalid)
+            name.requestFocus()
+            return null
+        }
+        if (frequency == HabitFrequency.WEEKDAYS && weekdays.isEmpty()) {
+            weekdayError.visibility = View.VISIBLE
+            weekdayPicker.requestRectangleOnScreen(android.graphics.Rect(0, 0, weekdayPicker.width, weekdayPicker.height))
+            return null
+        }
+        return initial.copy(name = title, notes = notes?.text?.toString()?.trim() ?: initial.notes,
+            frequencyType = frequency, weekdaysCsv = weekdays.sorted().joinToString(","), weeklyTarget = weekly,
+            goalType = goal, targetCount = target, unitLabel = unit.text.toString().trim(),
+            colorHex = color, reminderTimeMin = reminder, prayerAnchor = prayer)
+    }
+
+    fun state() = Bundle().apply {
+        putString("name", name.text.toString())
+        putString("notes", notes?.text?.toString())
+        putString("unit", unit.text.toString())
+        putString("frequency", frequency.name)
+        putString("goal", goal.name)
+        putIntArray("days", weekdays.toIntArray())
+        putInt("weekly", weekly)
+        putInt("target", target)
+        putString("color", color)
+        putInt("reminder", reminder ?: -1)
+        putString("prayer", prayer)
+    }
+}
+
+private class HabitStepper(
+    private val activity: Activity,
+    private val p: SahlUi.Palette,
+    private val title: Int,
+    initial: Int,
+    private val range: IntRange,
+    private val format: Int? = null,
+    editable: Boolean = false,
+    private val onChange: (Int) -> Unit,
+) : LinearLayout(activity) {
+    private var count = initial.coerceIn(range)
+    private val value = SahlUi.label(activity, "", p, 15f, bold = true).apply {
+        gravity = Gravity.CENTER
+        textAlignment = View.TEXT_ALIGNMENT_CENTER
+    }
+    private val decrease = SahlUi.iconButton(activity, R.drawable.ic_minus, activity.getString(R.string.habit_decrease), p) {
+        if (count > range.first) update(count - 1)
+    }
+    private val increase = SahlUi.iconButton(activity, R.drawable.ic_add, activity.getString(R.string.habit_increase), p) {
+        if (count < range.last) update(count + 1)
+    }
+
+    init {
+        gravity = Gravity.CENTER_VERTICAL
+        val radius = activity.habitDp(14)
+        background = SahlUi.shape(p.surfaceAlt, radius, activity.habitDp(1), p.ring)
+        addView(decrease)
+        addView(value, SahlUi.lp(0, activity.habitDp(44), 1f))
+        addView(increase)
+        if (editable) {
+            value.isFocusable = true
+            value.background = SahlUi.ripple(null, p.green, radius)
+            value.setOnClickListener { enterNumber() }
+        }
+        render()
+    }
+
+    private fun render() {
+        val text = activity.habitNumber(count)
+        value.text = format?.let { activity.getString(it, text) } ?: text
+        decrease.isEnabled = count > range.first
+        increase.isEnabled = count < range.last
+        decrease.alpha = if (decrease.isEnabled) 1f else 0.40f
+        increase.alpha = if (increase.isEnabled) 1f else 0.40f
+    }
+
+    private fun update(next: Int) {
+        count = next
+        render()
+        onChange(count)
+    }
+
+    private fun enterNumber() {
+        val input = SahlUi.field(activity, activity.getString(title), p).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(activity.habitNumber(count))
+            selectAll()
+            requestFocus()
+        }
+        lateinit var dialog: android.app.Dialog
+        dialog = SahlUi.dialog(activity, activity.getString(title), content = input, actions = listOf(
+            SahlUi.Action(activity.getString(R.string.cancel)),
+            SahlUi.Action(activity.getString(R.string.save), primary = true, dismiss = false) {
+                val number = input.text.toString().trim().toIntOrNull()
+                if (number != null && number in range) {
+                    update(number)
+                    dialog.dismiss()
+                } else input.error = activity.getString(R.string.hd_invalid)
+            }
+        ))
     }
 }
