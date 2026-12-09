@@ -45,12 +45,12 @@ class ArabicStringsQualityTest {
         )
         // Match whole words, including common attached conjunctions and articles.
         // This is a targeted regression guard, not a general Arabic spell checker.
-        val spelling = Regex("""(?<![\p{L}\p{M}])(?:[وف])?(?:[بل])?(?:ال)?(?:wrong.joinToString("|"))(?![\p{L}\p{M}])""")
+        val spelling = Regex("""(?<![\p{L}\p{M}])(?:[وف])?(?:[بل])?(?:ال)?(?:${wrong.joinToString("|")})(?![\p{L}\p{M}])""")
         val arabic = Regex("""\p{IsArabic}""")
         val errors = mutableListOf<String>()
         for ((key, value) in strings("values-ar")) {
             val plain = value.replace(Regex("""[\p{M}]"""), "")
-            spelling.findAll(plain).forEach { errors += "$key: spelling: it.value" }
+            spelling.findAll(plain).forEach { errors += "$key: spelling: ${it.value}" }
             if (Regex("""[ \t]{2,}""").containsMatchIn(value))
                 errors += "$key: repeated spaces"
             if (arabic.containsMatchIn(value) && Regex("""[,?;]""").containsMatchIn(value))
