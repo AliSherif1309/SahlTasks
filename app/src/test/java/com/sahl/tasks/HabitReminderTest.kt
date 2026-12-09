@@ -5,7 +5,12 @@ import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
 class HabitReminderTest {
     private val zone = ZoneId.of("UTC")
     private val monday = LocalDate.of(2026, 12, 7)
