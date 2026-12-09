@@ -300,8 +300,8 @@
     <string name="notification_done">تم</string>
     <string name="notification_unpin">إلغاء التثبيت</string>
     <string name="task_snoozed">تم تأجيل التذكير لمدة ١٥ دقيقة</string>
-    <string name="briefing_title">الموجز الصباحي اليومي</string>
-    <string name="briefing_time">وقت الموجز</string>
+    <string name="briefing_title">الملخص اليومي</string>
+    <string name="briefing_time">أوقات الملخص</string>
     <string name="briefing_preview">معاينة الآن</string>
     <string name="briefing_preview_unavailable">فعّل إشعارات الموجز لعرض المعاينة</string>
     <string name="briefing_tasks_count">مهام اليوم: %1$s</string>
@@ -377,4 +377,8 @@
     <string name="briefing_more">+%1$s أخرى</string>
     <string name="hd_reminder_usage">%1$s من %2$s تذكيرات</string>
     <string name="hd_reminder_duplicate">وقت التذكير هذا مضاف بالفعل</string>
+    <string name="briefing_capacity">%1$s من %2$s</string>
+    <string name="briefing_add_time">إضافة وقت</string>
+    <string name="briefing_remove_time">إزالة الوقت %1$s</string>
+    <string name="briefing_duplicate_time">هذا الوقت مضاف بالفعل</string>
 </resources>

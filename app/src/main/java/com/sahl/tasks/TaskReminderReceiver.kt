@@ -47,7 +47,9 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     }
                     TaskScheduler.dismissHabit(repo.app, habitId)
                 }
-                BRIEFING -> MorningBriefingScheduler.onAlarm(repo.app, db)
+                BRIEFING -> MorningBriefingScheduler.onAlarm(repo.app, db,
+                    intent.getIntExtra(MorningBriefingScheduler.EXTRA_SLOT, 0),
+                    intent.getIntExtra(MorningBriefingScheduler.EXTRA_TIME, MorningBriefingScheduler.time(repo.app)))
                 UNPIN -> db.task(requireNotNull(id))?.takeIf { it.isPinnedNotification }?.let {
                     db.upsert(it.copy(isPinnedNotification = false, updatedAt = repo.stamp()))
                 }

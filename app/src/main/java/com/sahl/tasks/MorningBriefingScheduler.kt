@@ -15,14 +15,64 @@ internal object MorningBriefingScheduler {
     private const val ENABLED = "enabled"
     private const val MINUTES = "minutes"
     private const val SHOW_OVERDUE_TITLES = "show_overdue_titles"
-    private const val ARMED = "armed"
-    private const val LAST_DAY = "last_day"
+    private const val TIMES = "times"
+    const val MAX_TIMES = 5
+    const val EXTRA_SLOT = "briefing_slot"
+    const val EXTRA_TIME = "briefing_time"
+    private fun armed(slot: Int) = "armed_$slot"
+    private fun lastDay(minutes: Int) = "last_day_$minutes"
+    fun requestCode(slot: Int): Int {
+        require(slot in 0 until MAX_TIMES)
+        return slot
+    }
     private const val NOTIFICATION_ID = 2
 
     private fun prefs(context: Context) = context.getSharedPreferences("morning_briefing", Context.MODE_PRIVATE)
 
     fun enabled(context: Context): Boolean = prefs(context).getBoolean(ENABLED, false)
-    fun time(context: Context): Int = prefs(context).getInt(MINUTES, 8 * 60)
+    fun time(context: Context): Int = times(context).first()
+
+    fun normalize(values: List<Int>): List<Int> =
+        values.filter { it in 0..1439 }.distinct().sorted().take(MAX_TIMES)
+
+    fun format(minutes: Int): String =
+        String.format(java.util.Locale.ROOT, "%02d:%02d", minutes / 60, minutes % 60)
+
+    private fun parse(value: String): Int? {
+        if (!value.matches(Regex("[0-9]{2}:[0-9]{2}"))) return null
+        val h = value.substring(0, 2).toInt()
+        val m = value.substring(3).toInt()
+        return if (h in 0..23 && m in 0..59) h * 60 + m else null
+    }
+
+    @Synchronized
+    fun times(context: Context): List<Int> {
+        val p = prefs(context)
+        val legacy = p.getInt(MINUTES, 480).coerceIn(0, 1439)
+        val stored = p.getString(TIMES, null)
+        val values = normalize(stored.orEmpty().split(",").mapNotNull(::parse)).ifEmpty { listOf(legacy) }
+        val serialized = values.joinToString(",") { format(it) }
+        if (stored != serialized || legacy != values.first()) {
+            val edit = p.edit().putString(TIMES, serialized).putInt(MINUTES, values.first())
+            if (stored == null) {
+                if (p.contains("armed")) edit.putLong(armed(0), p.getLong("armed", 0))
+                if (p.contains("last_day")) edit.putLong(lastDay(legacy), p.getLong("last_day", Long.MIN_VALUE))
+                edit.remove("armed").remove("last_day")
+            }
+            edit.apply()
+        }
+        return values
+    }
+
+    @Synchronized
+    fun setTimes(context: Context, values: List<Int>) {
+        val normalized = normalize(values)
+        if (normalized.isEmpty() || normalized == times(context)) return
+        cancelAll(context)
+        prefs(context).edit().putString(TIMES, normalized.joinToString(",") { format(it) })
+            .putInt(MINUTES, normalized.first()).apply()
+        TaskScheduler.requestRefresh(context)
+    }
 
     fun showOverdueTitlesInBriefing(context: Context): Boolean = prefs(context).getBoolean(SHOW_OVERDUE_TITLES, true)
 
@@ -30,53 +80,86 @@ internal object MorningBriefingScheduler {
         prefs(context).edit().putBoolean(SHOW_OVERDUE_TITLES, show).apply()
     }
 
+    @Synchronized
     fun setEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(ENABLED, enabled).remove(ARMED).apply()
+        times(context)
+        cancelAll(context)
+        prefs(context).edit().putBoolean(ENABLED, enabled).apply()
         TaskScheduler.requestRefresh(context)
     }
 
-    fun setTime(context: Context, minutes: Int) {
-        prefs(context).edit().putInt(MINUTES, minutes.coerceIn(0, 1439)).remove(ARMED).apply()
-        TaskScheduler.requestRefresh(context)
-    }
+    fun setTime(context: Context, minutes: Int) = setTimes(context, listOf(minutes.coerceIn(0, 1439)))
 
     private fun at(date: LocalDate, minutes: Int, zone: ZoneId): Long =
         date.atTime(minutes / 60, minutes % 60).atZone(zone).toInstant().toEpochMilli()
 
-    fun refresh(context: Context, now: Long, zone: ZoneId) {
+    private fun pending(context: Context, slot: Int, minutes: Int, flags: Int): PendingIntent? =
+        PendingIntent.getBroadcast(context, requestCode(slot), Intent(context, TaskReminderReceiver::class.java)
+            .setAction(TaskReminderReceiver.BRIEFING).putExtra(EXTRA_SLOT, slot).putExtra(EXTRA_TIME, minutes),
+            PendingIntent.FLAG_IMMUTABLE or flags)
+
+    private fun cancelAll(context: Context) {
         val manager = context.getSystemService(AlarmManager::class.java)
-        val alarm = PendingIntent.getBroadcast(context, 0, Intent(context, TaskReminderReceiver::class.java)
-            .setAction(TaskReminderReceiver.BRIEFING), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val prefs = prefs(context)
-        if (!enabled(context)) {
-            manager.cancel(alarm)
-            return
+        val edit = prefs(context).edit()
+        for (slot in 0 until MAX_TIMES) {
+            pending(context, slot, 0, PendingIntent.FLAG_NO_CREATE)?.let {
+                manager.cancel(it)
+                it.cancel()
+            }
+            edit.remove(armed(slot))
         }
-        val date = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val today = at(date, time(context), zone)
-        val sent = prefs.getLong(LAST_DAY, Long.MIN_VALUE) == date.toEpochDay()
-        val target = if (!sent && (today >= now || prefs.getLong(ARMED, 0) == today)) today
-            else at(date.plusDays(1), time(context), zone)
-        prefs.edit().putLong(ARMED, target).apply()
-        if (TaskScheduler.canUseExact(manager)) {
-            try {
-                manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, alarm)
-                return
-            } catch (_: SecurityException) { }
-        }
-        manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, alarm)
+        edit.apply()
     }
 
-    fun onAlarm(context: Context, db: TaskDb) {
-        val prefs = prefs(context)
+    @Synchronized
+    fun refresh(context: Context, now: Long, zone: ZoneId) {
+        val values = times(context)
+        if (!enabled(context)) {
+            cancelAll(context)
+            return
+        }
+        val manager = context.getSystemService(AlarmManager::class.java)
+        val p = prefs(context)
+        val date = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        for (slot in 0 until MAX_TIMES) {
+            if (slot >= values.size) {
+                pending(context, slot, 0, PendingIntent.FLAG_NO_CREATE)?.let { manager.cancel(it); it.cancel() }
+                p.edit().remove(armed(slot)).apply()
+                continue
+            }
+            val minutes = values[slot]
+            val today = at(date, minutes, zone)
+            val sent = p.getLong(lastDay(minutes), Long.MIN_VALUE) == date.toEpochDay()
+            val target = if (!sent && (today >= now || p.getLong(armed(slot), 0) == today)) today
+                else at(date.plusDays(1), minutes, zone)
+            val alarm = requireNotNull(pending(context, slot, minutes, PendingIntent.FLAG_UPDATE_CURRENT))
+            p.edit().putLong(armed(slot), target).apply()
+            if (TaskScheduler.canUseExact(manager)) {
+                try {
+                    manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, alarm)
+                    continue
+                } catch (_: SecurityException) { }
+            }
+            manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, alarm)
+        }
+    }
+
+    @Synchronized
+    fun onAlarm(context: Context, db: TaskDb, slot: Int = 0, minutes: Int = time(context)) {
+        val p = prefs(context)
         val zone = ZoneId.systemDefault()
         val now = System.currentTimeMillis()
         val date = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val scheduled = at(date, time(context), zone)
-        if (!enabled(context) || prefs.getLong(ARMED, 0) != scheduled || scheduled > now ||
-            prefs.getLong(LAST_DAY, Long.MIN_VALUE) == date.toEpochDay()) return
-        prefs.edit().putLong(LAST_DAY, date.toEpochDay()).remove(ARMED).apply()
-        preview(context, db, allowEmpty = false)
+        if (!enabled(context) || times(context).getOrNull(slot) != minutes) return
+        val scheduled = at(date, minutes, zone)
+        if (p.getLong(armed(slot), 0) != scheduled || scheduled > now ||
+            p.getLong(lastDay(minutes), Long.MIN_VALUE) == date.toEpochDay()) return
+        p.edit().putLong(lastDay(minutes), date.toEpochDay()).remove(armed(slot)).apply()
+        try {
+            preview(context, db, allowEmpty = false)
+        } finally {
+            refresh(context, now, zone)
+        }
     }
 
     data class Summary(
