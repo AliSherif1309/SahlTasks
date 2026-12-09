@@ -137,6 +137,11 @@ class TaskDetailActivity : SahlActivity() {
         reminderCard = SahlUi.card(this, p)
         body.addView(reminderCard, SahlUi.lp(bottom = dp(12)))
 
+        val templateCard = SahlUi.card(this, p, padDp = 4)
+        templateCard.addView(SahlUi.sheetRow(this, p, getString(R.string.save_as_template), R.drawable.ic_template,
+            iconTint = p.gold) { saveAsTemplate() })
+        body.addView(templateCard, SahlUi.lp(bottom = dp(12)))
+
         // Unlimited Checklist card
         val checkCard = SahlUi.card(this, p)
         val checkHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -264,6 +269,17 @@ class TaskDetailActivity : SahlActivity() {
         task = updated
         dirty = false
         repo.saveTask(updated, done)
+    }
+
+    private fun saveAsTemplate() {
+        val id = task?.id ?: return
+        flushTask {
+            repo.io({ it.createTemplate(id, repo.stamp()) }, { template ->
+                if (template != null && !isFinishing && !isDestroyed) {
+                    android.widget.Toast.makeText(this, R.string.template_saved, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            })
+        }
     }
 
     private fun flushAndFinish() = flushTask { finish() }

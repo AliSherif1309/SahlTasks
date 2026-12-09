@@ -42,6 +42,7 @@ data class Task(
     val extraReminders: List<TaskReminder> = emptyList(),
     val isPinnedNotification: Boolean = false,
     val constantAlertIntervalMin: Int = 0,
+    val isPinnedToTop: Boolean = false,
 ) {
     val tags: List<String> get() = Tags.split(tagsCsv)
 }
@@ -80,6 +81,18 @@ data class ChecklistItem(
     val deletedAt: Long = 0,
 )
 
+data class TaskTemplate(
+    val id: String,
+    val name: String,
+    val title: String,
+    val notes: String = "",
+    val priority: Int = 0,
+    val listId: String? = null,
+    val subtasksJson: String = "[]",
+    val defaultReminderOffsetMin: Int = -1,
+    val createdAt: Long = 0,
+)
+
 enum class HabitFrequency { DAILY, WEEKDAYS, WEEKLY_TARGET }
 enum class HabitGoal { CHECK, COUNT }
 
@@ -107,6 +120,7 @@ data class Snapshot(
     val appId: String = APP_ID,
     val habits: List<Habit> = emptyList(),
     val habitLogs: List<HabitLog> = emptyList(),
+    val taskTemplates: List<TaskTemplate> = emptyList(),
 ) {
     companion object {
         const val SCHEMA_VERSION = 3
@@ -170,6 +184,6 @@ object TaskRules {
             SortMode.PRIORITY -> compareByDescending<Task> { it.priority }.then(due).thenBy { it.sortOrder }
             SortMode.MANUAL -> compareBy<Task> { it.sortOrder }.thenBy { it.createdAt }
         }
-        return tasks.sortedWith(cmp)
+        return tasks.sortedWith(compareByDescending<Task> { it.isPinnedToTop }.then(cmp))
     }
 }

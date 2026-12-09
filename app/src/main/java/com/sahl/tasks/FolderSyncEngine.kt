@@ -86,6 +86,7 @@ object FolderSyncEngine {
         put("prayerAnchor", t.prayerAnchor)
         put("extraReminders", remindersJson(t))
         put("isPinnedNotification", t.isPinnedNotification)
+        put("isPinnedToTop", t.isPinnedToTop)
         put("constantAlertIntervalMin", t.constantAlertIntervalMin.validAlertInterval())
     }
 
@@ -138,6 +139,7 @@ object FolderSyncEngine {
                     prayerAnchor = j.optNullableString("prayerAnchor").orEmpty(),
                     extraReminders = readReminders(j.optJSONArray("extraReminders")),
                     isPinnedNotification = j.optBoolean("isPinnedNotification"),
+                    isPinnedToTop = j.optBoolean("isPinnedToTop"),
                     constantAlertIntervalMin = j.optInt("constantAlertIntervalMin").validAlertInterval(),
                 )
                 task.copy(extraReminders = task.reminderChoices().filter { it != TaskReminder.BeforeDue(task.reminderOffsetMin) })
