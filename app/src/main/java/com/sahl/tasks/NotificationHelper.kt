@@ -8,6 +8,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.widget.RemoteViews
+import android.view.View
 import android.os.Bundle
 import android.os.Build
 import android.content.pm.PackageManager
@@ -32,6 +34,72 @@ internal object NotificationHelper {
             addAll(summary.titles)
             add(context.getString(R.string.briefing_habits_count, Fmt.number(context, summary.habits)))
         }
+
+    data class BriefingRow(val text: String, val dot: Int)
+    data class BriefingCard(val rows: List<BriefingRow>, val overflow: Int)
+
+    fun briefingCard(context: Context, summary: MorningBriefingScheduler.Summary, showOverdueTitles: Boolean): BriefingCard {
+        val tasks = buildList {
+            if (showOverdueTitles && summary.overdueTitles.isNotEmpty()) {
+                summary.overdueTitles.forEach { add(BriefingRow(context.getString(R.string.briefing_overdue_task, it), R.drawable.dot_sahl_coral)) }
+            } else {
+                add(BriefingRow(context.getString(R.string.briefing_overdue_count, Fmt.number(context, summary.overdue)), R.drawable.dot_sahl_coral))
+            }
+            summary.titles.forEach { add(BriefingRow(it, R.drawable.dot_sahl_emerald)) }
+        }
+        return BriefingCard(tasks.take(4) + BriefingRow(context.getString(R.string.briefing_habits_count,
+            Fmt.number(context, summary.habits)), R.drawable.dot_sahl_gold), (tasks.size - 4).coerceAtLeast(0))
+    }
+
+    private fun card(context: Context, layout: Int, title: String, body: String): RemoteViews =
+        RemoteViews(context.packageName, layout).apply {
+            setTextViewText(R.id.sahl_notif_title, title)
+            setTextViewText(R.id.sahl_notif_subtitle, body)
+            setViewVisibility(R.id.sahl_notif_subtitle, View.VISIBLE)
+        }
+
+    private fun decorate(context: Context, builder: Notification.Builder, title: String, body: String,
+        expanded: RemoteViews): Notification.Builder = builder
+        .setSmallIcon(R.drawable.ic_stat_sahl_tasks)
+        .setColor(0xFF0D9488.toInt())
+        .setContentTitle(title).setContentText(body)
+        .setStyle(Notification.DecoratedCustomViewStyle())
+        .setCustomContentView(card(context, R.layout.sahl_notif_collapsed, title, body))
+        .setCustomBigContentView(expanded)
+
+    fun alert(context: Context, builder: Notification.Builder, title: String, body: String,
+        vararg actions: Notification.Action): Notification.Builder {
+        val expanded = card(context, R.layout.sahl_notif_expanded_alert, title, body)
+        val ids = intArrayOf(R.id.sahl_notif_action_1, R.id.sahl_notif_action_2, R.id.sahl_notif_action_3)
+        if (actions.isNotEmpty()) expanded.setViewVisibility(R.id.sahl_notif_actions, View.VISIBLE)
+        actions.take(ids.size).forEachIndexed { i, action ->
+            expanded.setViewVisibility(ids[i], View.VISIBLE)
+            expanded.setTextViewText(ids[i], action.title)
+            expanded.setOnClickPendingIntent(ids[i], action.actionIntent)
+            builder.addAction(action)
+        }
+        return decorate(context, builder, title, body, expanded)
+    }
+
+    fun briefing(context: Context, builder: Notification.Builder, title: String,
+        summary: MorningBriefingScheduler.Summary, showOverdueTitles: Boolean): Notification.Builder {
+        val body = context.getString(R.string.briefing_tasks_count, Fmt.number(context, summary.todayCount))
+        val expanded = card(context, R.layout.sahl_notif_expanded_briefing, title, body)
+        val rows = intArrayOf(R.id.sahl_notif_row_1, R.id.sahl_notif_row_2, R.id.sahl_notif_row_3, R.id.sahl_notif_row_4, R.id.sahl_notif_row_5)
+        val dots = intArrayOf(R.id.sahl_notif_dot_1, R.id.sahl_notif_dot_2, R.id.sahl_notif_dot_3, R.id.sahl_notif_dot_4, R.id.sahl_notif_dot_5)
+        val items = intArrayOf(R.id.sahl_notif_item_1, R.id.sahl_notif_item_2, R.id.sahl_notif_item_3, R.id.sahl_notif_item_4, R.id.sahl_notif_item_5)
+        val model = briefingCard(context, summary, showOverdueTitles)
+        model.rows.forEachIndexed { i, row ->
+            expanded.setViewVisibility(rows[i], View.VISIBLE)
+            expanded.setImageViewResource(dots[i], row.dot)
+            expanded.setTextViewText(items[i], row.text)
+        }
+        if (model.overflow > 0) {
+            expanded.setViewVisibility(R.id.sahl_notif_overflow, View.VISIBLE)
+            expanded.setTextViewText(R.id.sahl_notif_overflow, context.getString(R.string.briefing_more, Fmt.number(context, model.overflow)))
+        }
+        return decorate(context, builder, title, body, expanded)
+    }
 
     private const val FOCUS_RUNNING_CHANNEL = "sahl_focus_running"
     private const val FOCUS_COMPLETE_CHANNEL = "sahl_focus_complete"
@@ -122,24 +190,21 @@ internal object NotificationHelper {
                     localized.getString(R.string.pin_due_time, date, localized.getString(R.string.prayer_anchor))
                 else date
             } ?: localized.getString(R.string.no_date)
-            val presentation = localized.resources.configuration.locales.toLanguageTags()
+            val presentation = "signature:" + localized.resources.configuration.locales.toLanguageTags()
             val existing = active[tag]?.notification?.extras
             if (existing != null && existing.getCharSequence(Notification.EXTRA_TITLE) == task.title &&
                 existing.getCharSequence(Notification.EXTRA_TEXT) == due &&
                 existing.getString(PRESENTATION) == presentation) continue
-            val notification = Notification.Builder(localized, PINNED_CHANNEL)
-                .setSmallIcon(R.drawable.ic_pin)
-                .setContentTitle(task.title)
-                .setContentText(due)
+            val notification = alert(localized, Notification.Builder(localized, PINNED_CHANNEL), task.title, due,
+                TaskScheduler.action(localized, task.id, TaskReminderReceiver.COMPLETE, R.string.notification_done),
+                TaskScheduler.action(localized, task.id, TaskReminderReceiver.SNOOZE_15, R.string.snooze_15),
+                TaskScheduler.action(localized, task.id, TaskReminderReceiver.UNPIN, R.string.notification_unpin))
                 .setContentIntent(TaskScheduler.detail(context, task.id))
                 .setOngoing(true)
                 .setAutoCancel(false)
                 .setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .addExtras(Bundle().apply { putString(PRESENTATION, presentation) })
-                .addAction(TaskScheduler.action(localized, task.id, TaskReminderReceiver.COMPLETE, R.string.notification_done))
-                .addAction(TaskScheduler.action(localized, task.id, TaskReminderReceiver.SNOOZE_15, R.string.snooze_15))
-                .addAction(TaskScheduler.action(localized, task.id, TaskReminderReceiver.UNPIN, R.string.notification_unpin))
                 .build()
             try { manager.notify(tag, 0, notification) } catch (_: SecurityException) { }
         }

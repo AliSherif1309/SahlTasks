@@ -327,10 +327,11 @@ object TaskScheduler {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(HABIT_CHANNEL, localized.getString(R.string.habit_reminder_channel), NotificationManager.IMPORTANCE_HIGH))
         val body = if (habit.goalType == HabitGoal.COUNT) localized.getString(R.string.habit_reminder_count, target) else localized.getString(R.string.habit_reminder_body)
-        val notification = Notification.Builder(localized, HABIT_CHANNEL).setSmallIcon(R.drawable.ic_sahl_mono)
-            .setContentTitle(habit.name).setContentText(body).setContentIntent(habitDetail(context, id))
+        val notification = NotificationHelper.alert(localized, Notification.Builder(localized, HABIT_CHANNEL), habit.name, body,
+            Notification.Action.Builder(null, localized.getString(R.string.habit_log_done), habitBroadcast(context, TaskReminderReceiver.HABIT_DONE, id)).build())
+            .setContentIntent(habitDetail(context, id))
             .setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE)
-            .addAction(Notification.Action.Builder(null, localized.getString(R.string.habit_log_done), habitBroadcast(context, TaskReminderReceiver.HABIT_DONE, id)).build()).build()
+            .build()
         try { manager.notify("habit:" + id, 1, notification) } catch (_: SecurityException) { }
     }
 
@@ -356,16 +357,13 @@ object TaskScheduler {
         manager.createNotificationChannel(NotificationChannel(
             CHANNEL, localized.getString(R.string.reminder_channel), NotificationManager.IMPORTANCE_HIGH,
         ).apply { enableVibration(true) })
-        val notification = Notification.Builder(localized, CHANNEL)
-            .setSmallIcon(R.drawable.ic_sahl_mono)
-            .setContentTitle(task.title)
-            .setContentText(localized.getString(R.string.reminder_channel))
+        val notification = NotificationHelper.alert(localized, Notification.Builder(localized, CHANNEL), task.title, localized.getString(R.string.reminder_channel),
+            action(localized, task.id, TaskReminderReceiver.COMPLETE, R.string.notification_done),
+            action(localized, task.id, TaskReminderReceiver.SNOOZE_15, R.string.snooze_15),
+            action(localized, task.id, TaskReminderReceiver.SNOOZE_60, R.string.snooze_60))
             .setContentIntent(detail(context, task.id))
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .addAction(action(localized, task.id, TaskReminderReceiver.COMPLETE, R.string.mark_complete))
-            .addAction(action(localized, task.id, TaskReminderReceiver.SNOOZE_15, R.string.snooze_15))
-            .addAction(action(localized, task.id, TaskReminderReceiver.SNOOZE_60, R.string.snooze_60))
             .build()
         manager.notify(task.id, 0, notification)
         true

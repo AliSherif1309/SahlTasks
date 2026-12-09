@@ -370,4 +370,9 @@
     <string name="focus_break_finished">Break finished</string>
     <string name="focus_finished">Focus session complete</string>
     <string name="focus_error">Could not update the timer</string>
+    <string name="union_short_label">Tasks</string>
+    <string name="union_title">Sahl Union</string>
+    <string name="union_empty">No other Sahl apps installed</string>
+    <string name="union_launch_failed">Unable to open app</string>
+    <string name="briefing_more">+%1$s more</string>
 </resources>

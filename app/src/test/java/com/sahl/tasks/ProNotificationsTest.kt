@@ -117,6 +117,18 @@ class ProNotificationsTest {
             NotificationHelper.briefingLines(ar, summary, true))
         assertEquals(listOf("المهام المتأخرة: ${Fmt.number(ar, 2)}") + arTail,
             NotificationHelper.briefingLines(ar, summary, false))
+        for (context in listOf(en, ar)) {
+            val shown = NotificationHelper.briefingCard(context, summary, true)
+            val hidden = NotificationHelper.briefingCard(context, summary, false)
+            assertEquals(2, shown.overflow)
+            assertEquals(1, hidden.overflow)
+            assertEquals(listOf(R.drawable.dot_sahl_coral, R.drawable.dot_sahl_coral,
+                R.drawable.dot_sahl_emerald, R.drawable.dot_sahl_emerald, R.drawable.dot_sahl_gold), shown.rows.map { it.dot })
+            assertEquals(context.getString(R.string.briefing_overdue_task, older.title), shown.rows.first().text)
+            assertEquals(context.getString(R.string.briefing_overdue_count, Fmt.number(context, 2)), hidden.rows.first().text)
+            assertFalse(hidden.rows.any { it.text.contains(older.title) || it.text.contains(overdue.title) })
+            assertEquals(context.getString(R.string.briefing_habits_count, Fmt.number(context, 1)), shown.rows.last().text)
+        }
         assertTrue(MorningBriefingScheduler.showOverdueTitlesInBriefing(app))
         MorningBriefingScheduler.setShowOverdueTitlesInBriefing(app, false)
         assertFalse(MorningBriefingScheduler.showOverdueTitlesInBriefing(en))
