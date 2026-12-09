@@ -276,7 +276,8 @@ object TaskScheduler {
     private fun refreshHabits(context: Context, db: TaskDb, now: Long, zone: ZoneId) {
         val manager = context.getSystemService(AlarmManager::class.java)
         val prefs = context.getSharedPreferences(HABIT_PREFS, Context.MODE_PRIVATE)
-        val habits = db.habits().filter { !it.isArchived && it.deletedAt == 0L }
+        val allHabits = db.habits()
+        val habits = allHabits.filter { !it.isArchived && it.deletedAt == 0L }
         val prayers = if (habits.any { it.prayerAnchor.isNotEmpty() }) AdhanUnionBridge.query(context) else emptyList()
         val day = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toEpochDay()
         val logs = db.habitLogs(from = day, to = day).associateBy { it.habitId }
@@ -287,7 +288,7 @@ object TaskScheduler {
             manager.cancel(alarm)
             alarm.cancel()
         }
-        for (id in previous) {
+        for (id in previous + allHabits.map { it.id }) {
             val legacy = Intent(context, TaskReminderReceiver::class.java)
                 .setAction(TaskReminderReceiver.HABIT_REMINDER).setData(habitUri(id))
             cancel(PendingIntent.getBroadcast(context, HABIT_REQUEST_CODE, legacy,
@@ -303,22 +304,21 @@ object TaskScheduler {
                     catch (_: SecurityException) { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm) }
                 } else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm)
             }
-            if (habit.id in previous) {
-                for (slot in 0..HABIT_PRAYER_SLOT) {
-                    if (slot !in alarms) cancel(habitAlarm(context, habit.id, slot, PendingIntent.FLAG_NO_CREATE))
-                }
+            // Reconcile every slot even if the persisted alarm index was lost.
+            for (slot in 0..HABIT_PRAYER_SLOT) {
+                if (slot !in alarms) cancel(habitAlarm(context, habit.id, slot, PendingIntent.FLAG_NO_CREATE))
             }
             if (alarms.isNotEmpty()) armed.add(habit.id)
         }
         val activeIds = habits.mapTo(mutableSetOf()) { it.id }
-        for (id in previous - activeIds) {
+        for (id in (previous + allHabits.map { it.id }) - activeIds) {
             for (slot in 0..HABIT_PRAYER_SLOT) cancel(habitAlarm(context, id, slot, PendingIntent.FLAG_NO_CREATE))
         }
         prefs.edit().putStringSet("ids", armed).apply()
     }
 
     internal fun postHabit(context: Context, db: TaskDb, id: String) {
-        val habit = db.habits().firstOrNull { it.id == id && !it.isArchived } ?: return
+        val habit = db.habits().firstOrNull { it.id == id && !it.isArchived && it.deletedAt == 0L } ?: return
         val day = LocalDate.now().toEpochDay()
         val value = db.habitLogs(id, day, day).firstOrNull()?.value ?: 0
         val target = if (habit.goalType == HabitGoal.CHECK) 1 else habit.targetCount.coerceAtLeast(1)

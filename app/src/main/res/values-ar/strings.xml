@@ -375,4 +375,6 @@
     <string name="union_empty">لا توجد تطبيقات سهل أخرى مثبتة</string>
     <string name="union_launch_failed">تعذر فتح التطبيق</string>
     <string name="briefing_more">+%1$s أخرى</string>
+    <string name="hd_reminder_usage">%1$s من %2$s تذكيرات</string>
+    <string name="hd_reminder_duplicate">وقت التذكير هذا مضاف بالفعل</string>
 </resources>

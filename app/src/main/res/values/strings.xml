@@ -375,4 +375,6 @@
     <string name="union_empty">No other Sahl apps installed</string>
     <string name="union_launch_failed">Unable to open app</string>
     <string name="briefing_more">+%1$s more</string>
+    <string name="hd_reminder_usage">%1$s of %2$s reminders</string>
+    <string name="hd_reminder_duplicate">This reminder time is already added</string>
 </resources>
