@@ -41,7 +41,8 @@ class FocusTimerTest {
         val session = FocusTimer.Session("signature", null, false, 25 * minute, 25 * minute, FocusTimer.clock(app))
         NotificationHelper.showOngoingFocus(app, session, 25 * minute, "Write")
         val running = manager.activeNotifications.single { it.id == 3 }.notification
-        assertEquals(R.drawable.ic_stat_sahl_tasks, running.smallIcon.resId)
+        assertEquals(R.drawable.ic_sahl_notif, running.smallIcon.resId)
+        assertEquals(NotificationHelper.GOLD, running.color)
         assertEquals(R.layout.sahl_notif_collapsed, running.contentView.layoutId)
         assertEquals(R.layout.sahl_notif_expanded_live, running.bigContentView.layoutId)
         assertEquals(listOf(localized.getString(R.string.focus_pause), localized.getString(R.string.focus_stop)),
@@ -51,7 +52,8 @@ class FocusTimerTest {
         assertFalse(manager.activeNotifications.any { it.id == 3 })
         NotificationHelper.showFocusCompletion(app, false)
         val complete = manager.activeNotifications.single { it.id == 4 }.notification
-        assertEquals(R.drawable.ic_stat_sahl_tasks, complete.smallIcon.resId)
+        assertEquals(R.drawable.ic_sahl_notif, complete.smallIcon.resId)
+        assertEquals(NotificationHelper.GOLD, complete.color)
         assertEquals(R.layout.sahl_notif_expanded_alert, complete.bigContentView.layoutId)
         assertTrue(complete.flags and Notification.FLAG_AUTO_CANCEL != 0)
     }

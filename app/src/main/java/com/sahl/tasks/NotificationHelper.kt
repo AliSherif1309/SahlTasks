@@ -18,6 +18,8 @@ import java.time.Instant
 import java.time.ZoneId
 
 internal object NotificationHelper {
+    const val EMERALD = 0xFF0B5D4B.toInt()
+    const val GOLD = 0xFFF5C84C.toInt()
     const val PERMISSION_REQUEST = 212
     const val PINNED_CHANNEL = "sahl_pinned_tasks"
     const val BRIEFING_CHANNEL = "sahl_daily_briefing"
@@ -61,8 +63,8 @@ internal object NotificationHelper {
 
     private fun decorate(context: Context, builder: Notification.Builder, title: String, body: String,
         expanded: RemoteViews): Notification.Builder = builder
-        .setSmallIcon(R.drawable.ic_stat_sahl_tasks)
-        .setColor(0xFF0D9488.toInt())
+        .setSmallIcon(R.drawable.ic_sahl_notif)
+        .setColor(GOLD)
         .setContentTitle(title).setContentText(body)
         .setStyle(Notification.DecoratedCustomViewStyle())
         .setCustomContentView(card(context, R.layout.sahl_notif_collapsed, title, body))
@@ -71,14 +73,7 @@ internal object NotificationHelper {
     fun alert(context: Context, builder: Notification.Builder, title: String, body: String,
         vararg actions: Notification.Action): Notification.Builder {
         val expanded = card(context, R.layout.sahl_notif_expanded_alert, title, body)
-        val ids = intArrayOf(R.id.sahl_notif_action_1, R.id.sahl_notif_action_2, R.id.sahl_notif_action_3)
-        if (actions.isNotEmpty()) expanded.setViewVisibility(R.id.sahl_notif_actions, View.VISIBLE)
-        actions.take(ids.size).forEachIndexed { i, action ->
-            expanded.setViewVisibility(ids[i], View.VISIBLE)
-            expanded.setTextViewText(ids[i], action.title)
-            expanded.setOnClickPendingIntent(ids[i], action.actionIntent)
-            builder.addAction(action)
-        }
+        actions.forEach { builder.addAction(it) }
         return decorate(context, builder, title, body, expanded)
     }
 
@@ -130,12 +125,6 @@ internal object NotificationHelper {
         expanded.setViewVisibility(R.id.sahl_notif_chronometer, View.VISIBLE)
         expanded.setChronometer(R.id.sahl_notif_chronometer, SystemClock.elapsedRealtime() + remaining.coerceAtLeast(0), null, true)
         expanded.setChronometerCountDown(R.id.sahl_notif_chronometer, true)
-        expanded.setViewVisibility(R.id.sahl_notif_actions, View.VISIBLE)
-        listOf(R.id.sahl_notif_action_1 to pause, R.id.sahl_notif_action_2 to stop).forEach { (id, action) ->
-            expanded.setViewVisibility(id, View.VISIBLE)
-            expanded.setTextViewText(id, action.title)
-            expanded.setOnClickPendingIntent(id, action.actionIntent)
-        }
         val notification = decorate(localized, Notification.Builder(localized, FOCUS_RUNNING_CHANNEL), title, body, expanded)
             .setWhen(System.currentTimeMillis() + remaining.coerceAtLeast(0))
             .setUsesChronometer(true)
