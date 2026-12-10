@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:pathData="M5,6L7,8L10,4 M13,6H19 M5,13L7,15L10,11 M13,13H19 M5,20L7,22L10,18 M13,20H19" android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="78"
+    android:viewportHeight="78">
+    <group android:translateX="-15" android:translateY="-14">
+        <!-- Sahl Signature Seal Frame -->
+        <path
+            android:pathData="M37,19h34a18,18 0,0 1,18 18v34a18,18 0,0 1,-18 18h-34a18,18 0,0 1,-18 -18v-34a18,18 0,0 1,18 -18z"
+            android:strokeWidth="3.5"
+            android:strokeColor="#FFFFFF"
+            android:fillColor="#00000000" />
+        <path
+            android:pathData="M54,16.5a2.6,2.6 0,1 1,0 5.2a2.6,2.6 0,1 1,0 -5.2z"
+            android:fillColor="#FFFFFF" />
+        <!-- Checklist Glyph -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M40,42.8L41.7,41.1L43.6,43.0L47.6,39.0L49.3,40.7L43.6,46.4Z M54,41.1H66A1.7,1.7 0,0 1,66 44.5H54A1.7,1.7 0,0 1,54 41.1Z M40,53.8L41.7,52.1L43.6,54.0L47.6,50.0L49.3,51.7L43.6,57.4Z M54,52.1H66A1.7,1.7 0,0 1,66 55.5H54A1.7,1.7 0,0 1,54 52.1Z M40,64.8L41.7,63.1L43.6,65.0L47.6,61.0L49.3,62.7L43.6,68.4Z M54,63.1H66A1.7,1.7 0,0 1,66 66.5H54A1.7,1.7 0,0 1,54 63.1Z" />
+    </group>
 </vector>
