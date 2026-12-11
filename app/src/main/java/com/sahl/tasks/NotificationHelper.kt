@@ -185,7 +185,46 @@ internal object NotificationHelper {
         TaskScheduler.requestRefresh(context)
     }
 
-    fun refreshStatusBar(context: Context, openTasks: List<Task>, today: Long, force: Boolean = false) {
+    private const val CORAL_TEXT = 0xFFFF9B93.toInt()
+    private const val MUTED_WHITE = 0xB3FFFFFF.toInt()
+
+    internal fun statusBarDueBadge(localized: Context, task: Task, today: Long): Pair<String, Int> {
+        val dueDay = task.dueDateEpochDay
+        return when {
+            dueDay != null && dueDay < today -> {
+                val daysLate = (today - dueDay).toInt()
+                val label = if (daysLate == 1) localized.getString(R.string.yesterday)
+                else localized.getString(R.string.status_bar_days_late, Fmt.number(localized, daysLate))
+                label to CORAL_TEXT
+            }
+            task.dueTimeMin != null -> Fmt.time(localized, task.dueTimeMin) to GOLD
+            task.prayerAnchor.isNotEmpty() -> localized.getString(R.string.prayer_anchor) to GOLD
+            else -> localized.getString(R.string.today) to MUTED_WHITE
+        }
+    }
+
+    private fun statusBarCheckIcon(task: Task, today: Long): Int = when {
+        task.dueDateEpochDay != null && task.dueDateEpochDay < today -> R.drawable.ic_notif_check_coral
+        task.priority >= 3 || task.dueTimeMin != null || task.prayerAnchor.isNotEmpty() -> R.drawable.ic_notif_check_gold
+        else -> R.drawable.ic_notif_check_mint
+    }
+
+    private fun openFocusForTask(context: Context, taskId: String?): PendingIntent = PendingIntent.getActivity(
+        context, STATUS_BAR_ID + 2,
+        Intent(context, FocusActivity::class.java).apply {
+            if (taskId != null) putExtra(FocusActivity.EXTRA_TASK_ID, taskId)
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        },
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    fun refreshStatusBar(
+        context: Context,
+        openTasks: List<Task>,
+        today: Long,
+        force: Boolean = false,
+        completedToday: Int = 0,
+    ) {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!statusBarEnabled(context) || !TaskScheduler.canNotify(context)) {
             manager.cancel(STATUS_BAR_ID)
@@ -201,6 +240,7 @@ internal object NotificationHelper {
         )
         val overdueCount = dueToday.count { (it.dueDateEpochDay ?: today) < today }
         val todayOnlyCount = dueToday.size - overdueCount
+        val doneToday = completedToday.coerceAtLeast(0)
         val title = when {
             dueToday.isEmpty() -> localized.getString(R.string.status_bar_clear)
             overdueCount > 0 -> localized.getString(
@@ -210,14 +250,116 @@ internal object NotificationHelper {
             )
             else -> localized.getString(R.string.status_bar_summary, Fmt.number(localized, todayOnlyCount))
         }
-        val body = dueToday.firstOrNull()?.title ?: localized.getString(R.string.status_bar_tap_add)
-        val presentation = "statusbar:" + localized.resources.configuration.locales.toLanguageTags()
+        val topTasks = dueToday.take(3)
+        val body = topTasks.firstOrNull()?.title ?: localized.getString(R.string.status_bar_tap_add)
+        val taskSig = topTasks.joinToString("|") {
+            "${it.id}:${it.title}:${it.dueDateEpochDay}:${it.dueTimeMin}:${it.priority}:${it.prayerAnchor}"
+        }
+        val presentation = "statusbar2:${localized.resources.configuration.locales.toLanguageTags()}:$doneToday:$overdueCount:$todayOnlyCount:${dueToday.size}:$taskSig"
         if (!force) {
             val existing = manager.activeNotifications.firstOrNull { it.id == STATUS_BAR_ID && it.tag == null }?.notification?.extras
             if (existing != null && existing.getCharSequence(Notification.EXTRA_TITLE) == title &&
                 existing.getCharSequence(Notification.EXTRA_TEXT) == body &&
                 existing.getString(PRESENTATION) == presentation) return
         }
+
+        val overduePill = if (overdueCount > 0) localized.getString(R.string.status_bar_pill_overdue, Fmt.number(localized, overdueCount)) else null
+        val todayPill = if (todayOnlyCount > 0) localized.getString(R.string.status_bar_pill_today, Fmt.number(localized, todayOnlyCount)) else null
+        val totalScope = doneToday + dueToday.size
+        val progressPct = if (totalScope > 0) ((doneToday * 100) / totalScope).coerceIn(0, 100) else 0
+
+        val collapsed = RemoteViews(localized.packageName, R.layout.sahl_notif_statusbar_collapsed).apply {
+            if (overduePill != null) {
+                setViewVisibility(R.id.sahl_sb_pill_overdue, View.VISIBLE)
+                setTextViewText(R.id.sahl_sb_pill_overdue, overduePill)
+            }
+            if (todayPill != null) {
+                setViewVisibility(R.id.sahl_sb_pill_today, View.VISIBLE)
+                setTextViewText(R.id.sahl_sb_pill_today, todayPill)
+            }
+            if (dueToday.isEmpty()) {
+                setViewVisibility(R.id.sahl_sb_pill_clear, View.VISIBLE)
+                setTextViewText(R.id.sahl_sb_pill_clear, localized.getString(R.string.status_bar_clear))
+            }
+            if (doneToday > 0) {
+                setViewVisibility(R.id.sahl_sb_done_count, View.VISIBLE)
+                setTextViewText(R.id.sahl_sb_done_count, localized.getString(R.string.status_bar_done_count, Fmt.number(localized, doneToday)))
+            }
+            val first = topTasks.firstOrNull()
+            if (first != null) {
+                val isOverdue = (first.dueDateEpochDay ?: today) < today
+                setImageViewResource(R.id.sahl_sb_next_dot, when {
+                    isOverdue -> R.drawable.dot_sahl_coral
+                    first.priority >= 3 -> R.drawable.dot_sahl_gold
+                    else -> R.drawable.dot_sahl_emerald
+                })
+                setTextViewText(R.id.sahl_sb_next_title, first.title)
+                val (dueLabel, dueColor) = statusBarDueBadge(localized, first, today)
+                setViewVisibility(R.id.sahl_sb_next_due, View.VISIBLE)
+                setTextViewText(R.id.sahl_sb_next_due, dueLabel)
+                setTextColor(R.id.sahl_sb_next_due, dueColor)
+            } else {
+                setImageViewResource(R.id.sahl_sb_next_dot, R.drawable.dot_sahl_emerald)
+                setTextViewText(R.id.sahl_sb_next_title, localized.getString(R.string.status_bar_tap_add))
+            }
+        }
+
+        val expanded = RemoteViews(localized.packageName, R.layout.sahl_notif_statusbar_expanded).apply {
+            if (overduePill != null) {
+                setViewVisibility(R.id.sahl_sb_pill_overdue, View.VISIBLE)
+                setTextViewText(R.id.sahl_sb_pill_overdue, overduePill)
+            }
+            if (todayPill != null) {
+                setViewVisibility(R.id.sahl_sb_pill_today, View.VISIBLE)
+                setTextViewText(R.id.sahl_sb_pill_today, todayPill)
+            }
+            if (dueToday.isEmpty()) {
+                setViewVisibility(R.id.sahl_sb_pill_clear, View.VISIBLE)
+                setTextViewText(R.id.sahl_sb_pill_clear, localized.getString(R.string.status_bar_clear))
+            }
+            if (totalScope > 0) {
+                setViewVisibility(R.id.sahl_sb_progress, View.VISIBLE)
+                setProgressBar(R.id.sahl_sb_progress, 100, progressPct, false)
+                if (doneToday > 0) {
+                    setViewVisibility(R.id.sahl_sb_progress_label, View.VISIBLE)
+                    setTextViewText(
+                        R.id.sahl_sb_progress_label,
+                        localized.getString(
+                            R.string.status_bar_progress_fmt,
+                            Fmt.number(localized, doneToday),
+                            Fmt.number(localized, totalScope),
+                        ),
+                    )
+                }
+            }
+            if (topTasks.isEmpty()) {
+                setViewVisibility(R.id.sahl_sb_empty_row, View.VISIBLE)
+                setTextViewText(R.id.sahl_sb_empty_text, localized.getString(R.string.status_bar_tap_add))
+            } else {
+                val rows = intArrayOf(R.id.sahl_sb_row_1, R.id.sahl_sb_row_2, R.id.sahl_sb_row_3)
+                val divs = intArrayOf(0, R.id.sahl_sb_div_2, R.id.sahl_sb_div_3)
+                val checks = intArrayOf(R.id.sahl_sb_check_1, R.id.sahl_sb_check_2, R.id.sahl_sb_check_3)
+                val titles = intArrayOf(R.id.sahl_sb_title_1, R.id.sahl_sb_title_2, R.id.sahl_sb_title_3)
+                val dues = intArrayOf(R.id.sahl_sb_due_1, R.id.sahl_sb_due_2, R.id.sahl_sb_due_3)
+                topTasks.forEachIndexed { idx, task ->
+                    if (idx > 0) setViewVisibility(divs[idx], View.VISIBLE)
+                    setViewVisibility(rows[idx], View.VISIBLE)
+                    setImageViewResource(checks[idx], statusBarCheckIcon(task, today))
+                    setOnClickPendingIntent(checks[idx], TaskScheduler.completeBroadcast(context, task.id))
+                    setTextViewText(titles[idx], task.title)
+                    setOnClickPendingIntent(titles[idx], TaskScheduler.detail(context, task.id))
+                    val (dueLabel, dueColor) = statusBarDueBadge(localized, task, today)
+                    setTextViewText(dues[idx], dueLabel)
+                    setTextColor(dues[idx], dueColor)
+                }
+                val overflow = (dueToday.size - topTasks.size).coerceAtLeast(0)
+                if (overflow > 0) {
+                    setViewVisibility(R.id.sahl_sb_more, View.VISIBLE)
+                    setTextViewText(R.id.sahl_sb_more, localized.getString(R.string.status_bar_more, Fmt.number(localized, overflow)))
+                }
+            }
+        }
+
         val openToday = PendingIntent.getActivity(
             context, STATUS_BAR_ID,
             Intent(context, MainActivity::class.java)
@@ -233,11 +375,25 @@ internal object NotificationHelper {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val addAction = Notification.Action.Builder(null, localized.getString(R.string.add_task), quickAdd).build()
+        val focusAction = Notification.Action.Builder(
+            null, localized.getString(R.string.focus_title),
+            openFocusForTask(context, topTasks.firstOrNull()?.id),
+        ).build()
         val hideAction = Notification.Action.Builder(
             null, localized.getString(R.string.status_bar_hide),
             TaskScheduler.statusBarBroadcast(context, TaskReminderReceiver.HIDE_STATUS_BAR),
         ).build()
-        val notification = alert(localized, Notification.Builder(localized, PINNED_CHANNEL), title, body, addAction, hideAction)
+        val notification = Notification.Builder(localized, PINNED_CHANNEL)
+            .setSmallIcon(R.drawable.ic_sahl_notif)
+            .setColor(GOLD)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(Notification.DecoratedCustomViewStyle())
+            .setCustomContentView(collapsed)
+            .setCustomBigContentView(expanded)
+            .addAction(addAction)
+            .addAction(focusAction)
+            .addAction(hideAction)
             .setContentIntent(openToday)
             .setDeleteIntent(TaskScheduler.statusBarBroadcast(context, TaskReminderReceiver.STATUS_BAR_DISMISSED))
             .setOngoing(true)

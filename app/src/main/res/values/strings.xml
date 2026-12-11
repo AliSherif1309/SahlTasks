@@ -388,6 +388,12 @@
     <string name="status_bar_summary_overdue">Today: %1$s · Overdue: %2$s</string>
     <string name="status_bar_tap_add">Tap Add task to capture something new</string>
     <string name="status_bar_hide">Hide</string>
+    <string name="status_bar_pill_overdue">%1$s overdue</string>
+    <string name="status_bar_pill_today">%1$s today</string>
+    <string name="status_bar_done_count">✓ %1$s done</string>
+    <string name="status_bar_progress_fmt">%1$s/%2$s done</string>
+    <string name="status_bar_days_late">%1$sd late</string>
+    <string name="status_bar_more">+%1$s more tasks</string>
     <string name="cal_title">Calendar</string>
     <string name="cal_prev_month">Previous month</string>
     <string name="cal_next_month">Next month</string>

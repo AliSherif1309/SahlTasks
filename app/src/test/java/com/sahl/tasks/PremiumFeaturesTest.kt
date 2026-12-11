@@ -164,4 +164,42 @@ class PremiumFeaturesTest {
         assertEquals(12 * minute, resumed.elapsed(t3))
         assertEquals(12, resumed.earnedMinutes(t3))
     }
+
+    @Test fun statusBarNotificationRendersInteractiveMiniDashboard() {
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val today = LocalDate.now().toEpochDay()
+        val nowMs = System.currentTimeMillis()
+        TaskDb(app).use { db ->
+            db.upsert(Task("od1", title = "صلة رحم", dueDateEpochDay = today - 3))
+            db.upsert(Task("od2", title = "Pay bill", dueDateEpochDay = today - 1))
+            db.upsert(Task("td1", title = "Submit report", dueDateEpochDay = today, dueTimeMin = 17 * 60 + 30, priority = 3))
+            db.upsert(Task("td2", title = "Read book", dueDateEpochDay = today))
+            db.upsert(Task("done1", title = "Morning walk", dueDateEpochDay = today, isCompleted = true, completedAt = nowMs))
+
+            NotificationHelper.setStatusBarEnabled(app, true)
+            TaskScheduler.refresh(app, db)
+
+            val notif = manager.activeNotifications.firstOrNull { it.id == NotificationHelper.STATUS_BAR_ID }?.notification
+            assertNotNull(notif)
+            assertEquals(R.layout.sahl_notif_statusbar_collapsed, notif!!.contentView.layoutId)
+            assertEquals(R.layout.sahl_notif_statusbar_expanded, notif.bigContentView.layoutId)
+            assertEquals(3, notif.actions.size)
+
+            val expandedView = notif.bigContentView.apply(app, android.widget.FrameLayout(app))
+            assertEquals(android.view.View.VISIBLE, expandedView.findViewById<android.view.View>(R.id.sahl_sb_pill_overdue).visibility)
+            assertEquals(android.view.View.VISIBLE, expandedView.findViewById<android.view.View>(R.id.sahl_sb_pill_today).visibility)
+            assertEquals(android.view.View.VISIBLE, expandedView.findViewById<android.view.View>(R.id.sahl_sb_progress).visibility)
+            assertEquals(android.view.View.VISIBLE, expandedView.findViewById<android.view.View>(R.id.sahl_sb_row_1).visibility)
+            assertEquals(android.view.View.VISIBLE, expandedView.findViewById<android.view.View>(R.id.sahl_sb_row_2).visibility)
+            assertEquals(android.view.View.VISIBLE, expandedView.findViewById<android.view.View>(R.id.sahl_sb_row_3).visibility)
+            assertEquals(android.view.View.VISIBLE, expandedView.findViewById<android.view.View>(R.id.sahl_sb_more).visibility)
+            assertEquals("صلة رحم", expandedView.findViewById<android.widget.TextView>(R.id.sahl_sb_title_1).text.toString())
+
+            val collapsedView = notif.contentView.apply(app, android.widget.FrameLayout(app))
+            assertEquals("صلة رحم", collapsedView.findViewById<android.widget.TextView>(R.id.sahl_sb_next_title).text.toString())
+
+            NotificationHelper.setStatusBarEnabled(app, false)
+        }
+    }
 }

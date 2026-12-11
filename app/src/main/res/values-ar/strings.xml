@@ -388,6 +388,12 @@
     <string name="status_bar_summary_overdue">اليوم: %1$s · المتأخرة: %2$s</string>
     <string name="status_bar_tap_add">اضغط إضافة مهمة لتسجيل مهمة جديدة</string>
     <string name="status_bar_hide">إخفاء</string>
+    <string name="status_bar_pill_overdue">المتأخرة: %1$s</string>
+    <string name="status_bar_pill_today">اليوم: %1$s</string>
+    <string name="status_bar_done_count">✓ أُنجز %1$s</string>
+    <string name="status_bar_progress_fmt">أُنجز %1$s/%2$s</string>
+    <string name="status_bar_days_late">متأخرة %1$s ي</string>
+    <string name="status_bar_more">+%1$s مهام أخرى</string>
     <string name="cal_title">التقويم</string>
     <string name="cal_prev_month">الشهر السابق</string>
     <string name="cal_next_month">الشهر التالي</string>
