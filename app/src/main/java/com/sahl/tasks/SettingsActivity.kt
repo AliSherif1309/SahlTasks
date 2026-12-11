@@ -89,6 +89,7 @@ class SettingsActivity : SahlActivity() {
         })
         body.addView(appearCard, SahlUi.lp(bottom = dp(16)))
 
+        body.addView(statusBarCard(), SahlUi.lp(bottom = dp(12)))
         body.addView(briefingCard(), SahlUi.lp(bottom = dp(16)))
 
         // ---- Folder Sync ----
@@ -225,6 +226,24 @@ class SettingsActivity : SahlActivity() {
         }
         scroll.addView(row)
         card.addView(scroll, SahlUi.lp())
+        return card
+    }
+
+    private fun statusBarCard(): LinearLayout {
+        val card = SahlUi.card(this, p, padDp = 8)
+        fun render() {
+            val enabled = NotificationHelper.statusBarEnabled(this)
+            card.removeAllViews()
+            card.addView(SahlUi.toggleRow(this, p, getString(R.string.status_bar_title), R.drawable.ic_pin, enabled) {
+                NotificationHelper.setStatusBarEnabled(this, !enabled)
+                if (!enabled) NotificationHelper.requestPermission(this, NotificationHelper.PERMISSION_REQUEST)
+                render()
+            })
+            card.addView(SahlUi.label(this, getString(R.string.status_bar_desc), p, 12.5f, color = p.muted),
+                SahlUi.lp(start = dp(10), end = dp(10), bottom = dp(6)))
+            SahlUi.applyFont(card)
+        }
+        render()
         return card
     }
 

@@ -60,6 +60,7 @@
             </intent-filter>
         </receiver>
         <activity android:name=".FocusActivity" android:exported="false" />
+        <activity android:name=".StatsActivity" android:exported="false" />
         <receiver android:name=".FocusReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

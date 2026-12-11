@@ -149,7 +149,7 @@ data class Snapshot(
 }
 
 /** Built-in smart views shown above the user's lists. */
-enum class SmartView { INBOX, TODAY, NEXT7, ALL, COMPLETED, TRASH, LIST }
+enum class SmartView { INBOX, TODAY, NEXT7, ALL, OVERDUE, HIGH_PRIORITY, COMPLETED, TRASH, LIST, TAG }
 
 enum class SortMode { DUE, PRIORITY, MANUAL }
 
@@ -184,9 +184,29 @@ object TaskRules {
             SmartView.TODAY -> !t.isCompleted && t.dueDateEpochDay != null && t.dueDateEpochDay <= today
             SmartView.NEXT7 -> !t.isCompleted && t.dueDateEpochDay != null && t.dueDateEpochDay <= today + 6
             SmartView.ALL -> !t.isCompleted
+            SmartView.OVERDUE -> !t.isCompleted && t.dueDateEpochDay != null && t.dueDateEpochDay < today
+            SmartView.HIGH_PRIORITY -> !t.isCompleted && t.priority == 3
             SmartView.LIST -> !t.isCompleted && t.listId == listId
+            SmartView.TAG -> !t.isCompleted && listId != null && t.tags.any { it.equals(listId, ignoreCase = true) }
             SmartView.TRASH -> false
         }
+    }
+
+    /** Returns (tag, activeTaskCount) pairs sorted by count descending, then name. */
+    fun allTags(tasks: List<Task>): List<Pair<String, Int>> {
+        val counts = linkedMapOf<String, Int>()
+        val display = linkedMapOf<String, String>()
+        for (t in tasks) {
+            if (t.deletedAt > 0 || t.trashedAt > 0 || t.isCompleted) continue
+            for (tag in t.tags) {
+                val key = tag.lowercase()
+                display.putIfAbsent(key, tag)
+                counts[key] = (counts[key] ?: 0) + 1
+            }
+        }
+        return counts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .map { (key, count) -> display.getValue(key) to count }
     }
 
     fun matches(t: Task, query: String): Boolean {

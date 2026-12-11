@@ -315,7 +315,7 @@ class TaskDb(
             habitLogs = habitLogs(includeDeleted = true), taskTemplates = if (includeTemplates) templates() else emptyList(),
             focusSessions = if (includeTemplates) focusSessions() else emptyList())
 
-    private fun focusSessions(): List<FocusSessionLog> =
+    fun focusSessions(): List<FocusSessionLog> =
         query("SELECT * FROM focus_sessions ORDER BY epoch_day, id", null) {
             FocusSessionLog(str("id"), long("epoch_day"), long("minutes").toInt())
         }

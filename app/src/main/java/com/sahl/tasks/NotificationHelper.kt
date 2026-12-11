@@ -123,12 +123,16 @@ internal object NotificationHelper {
             FocusTimer.action(context, FocusTimer.STOP, session.id)).build()
         val expanded = card(localized, R.layout.sahl_notif_expanded_live, title, body)
         expanded.setViewVisibility(R.id.sahl_notif_chronometer, View.VISIBLE)
-        expanded.setChronometer(R.id.sahl_notif_chronometer, SystemClock.elapsedRealtime() + remaining.coerceAtLeast(0), null, true)
-        expanded.setChronometerCountDown(R.id.sahl_notif_chronometer, true)
+        val chronoBase = if (session.isStopwatch) SystemClock.elapsedRealtime() - remaining.coerceAtLeast(0)
+        else SystemClock.elapsedRealtime() + remaining.coerceAtLeast(0)
+        val wallWhen = if (session.isStopwatch) System.currentTimeMillis() - remaining.coerceAtLeast(0)
+        else System.currentTimeMillis() + remaining.coerceAtLeast(0)
+        expanded.setChronometer(R.id.sahl_notif_chronometer, chronoBase, null, true)
+        expanded.setChronometerCountDown(R.id.sahl_notif_chronometer, !session.isStopwatch)
         val notification = decorate(localized, Notification.Builder(localized, FOCUS_RUNNING_CHANNEL), title, body, expanded)
-            .setWhen(System.currentTimeMillis() + remaining.coerceAtLeast(0))
+            .setWhen(wallWhen)
             .setUsesChronometer(true)
-            .setChronometerCountDown(true)
+            .setChronometerCountDown(!session.isStopwatch)
             .setShowWhen(true)
             .setContentIntent(openFocus(context))
             .setOngoing(true)
@@ -167,7 +171,86 @@ internal object NotificationHelper {
         return true
     }
 
-    fun refreshPinned(context: Context, openTasks: List<Task>, prayerDue: Map<String, Long?>) {
+    private const val STATUS_BAR_PREFS = "sahl_status_bar"
+    private const val STATUS_BAR_ENABLED = "enabled"
+    const val STATUS_BAR_ID = 5
+
+    fun statusBarEnabled(context: Context): Boolean =
+        context.getSharedPreferences(STATUS_BAR_PREFS, Context.MODE_PRIVATE).getBoolean(STATUS_BAR_ENABLED, false)
+
+    fun setStatusBarEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(STATUS_BAR_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(STATUS_BAR_ENABLED, enabled).apply()
+        if (!enabled) context.getSystemService(NotificationManager::class.java).cancel(STATUS_BAR_ID)
+        TaskScheduler.requestRefresh(context)
+    }
+
+    fun refreshStatusBar(context: Context, openTasks: List<Task>, today: Long, force: Boolean = false) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!statusBarEnabled(context) || !TaskScheduler.canNotify(context)) {
+            manager.cancel(STATUS_BAR_ID)
+            return
+        }
+        val localized = SahlUi.localize(context)
+        manager.createNotificationChannel(NotificationChannel(
+            PINNED_CHANNEL, localized.getString(R.string.pin_channel), NotificationManager.IMPORTANCE_LOW,
+        ))
+        val dueToday = TaskRules.sort(
+            openTasks.filter { TaskRules.isVisibleIn(it, SmartView.TODAY, null, today) },
+            SortMode.DUE, SmartView.TODAY,
+        )
+        val overdueCount = dueToday.count { (it.dueDateEpochDay ?: today) < today }
+        val todayOnlyCount = dueToday.size - overdueCount
+        val title = when {
+            dueToday.isEmpty() -> localized.getString(R.string.status_bar_clear)
+            overdueCount > 0 -> localized.getString(
+                R.string.status_bar_summary_overdue,
+                Fmt.number(localized, todayOnlyCount),
+                Fmt.number(localized, overdueCount),
+            )
+            else -> localized.getString(R.string.status_bar_summary, Fmt.number(localized, todayOnlyCount))
+        }
+        val body = dueToday.firstOrNull()?.title ?: localized.getString(R.string.status_bar_tap_add)
+        val presentation = "statusbar:" + localized.resources.configuration.locales.toLanguageTags()
+        if (!force) {
+            val existing = manager.activeNotifications.firstOrNull { it.id == STATUS_BAR_ID && it.tag == null }?.notification?.extras
+            if (existing != null && existing.getCharSequence(Notification.EXTRA_TITLE) == title &&
+                existing.getCharSequence(Notification.EXTRA_TEXT) == body &&
+                existing.getString(PRESENTATION) == presentation) return
+        }
+        val openToday = PendingIntent.getActivity(
+            context, STATUS_BAR_ID,
+            Intent(context, MainActivity::class.java)
+                .setAction(MainActivity.ACTION_OPEN_TODAY)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val quickAdd = PendingIntent.getActivity(
+            context, STATUS_BAR_ID + 1,
+            Intent(context, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_QUICK_ADD, true)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val addAction = Notification.Action.Builder(null, localized.getString(R.string.add_task), quickAdd).build()
+        val hideAction = Notification.Action.Builder(
+            null, localized.getString(R.string.status_bar_hide),
+            TaskScheduler.statusBarBroadcast(context, TaskReminderReceiver.HIDE_STATUS_BAR),
+        ).build()
+        val notification = alert(localized, Notification.Builder(localized, PINNED_CHANNEL), title, body, addAction, hideAction)
+            .setContentIntent(openToday)
+            .setDeleteIntent(TaskScheduler.statusBarBroadcast(context, TaskReminderReceiver.STATUS_BAR_DISMISSED))
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .addExtras(Bundle().apply { putString(PRESENTATION, presentation) })
+            .build()
+        notification.flags = notification.flags or Notification.FLAG_NO_CLEAR or Notification.FLAG_ONGOING_EVENT
+        try { manager.notify(STATUS_BAR_ID, notification) } catch (_: SecurityException) { }
+    }
+
+    fun refreshPinned(context: Context, openTasks: List<Task>, prayerDue: Map<String, Long?>, forceTaskId: String? = null) {
         val manager = context.getSystemService(NotificationManager::class.java)
         val pinned = openTasks.filter { it.isPinnedNotification }.associateBy { PIN_PREFIX + it.id }
         val active = manager.activeNotifications.filter { it.id == 0 && it.tag?.startsWith(PIN_PREFIX) == true }
@@ -193,7 +276,8 @@ internal object NotificationHelper {
             } ?: localized.getString(R.string.no_date)
             val presentation = "signature:" + localized.resources.configuration.locales.toLanguageTags()
             val existing = active[tag]?.notification?.extras
-            if (existing != null && existing.getCharSequence(Notification.EXTRA_TITLE) == task.title &&
+            if (forceTaskId != task.id && existing != null &&
+                existing.getCharSequence(Notification.EXTRA_TITLE) == task.title &&
                 existing.getCharSequence(Notification.EXTRA_TEXT) == due &&
                 existing.getString(PRESENTATION) == presentation) continue
             val notification = alert(localized, Notification.Builder(localized, PINNED_CHANNEL), task.title, due,
@@ -201,12 +285,14 @@ internal object NotificationHelper {
                 TaskScheduler.action(localized, task.id, TaskReminderReceiver.SNOOZE_15, R.string.snooze_15),
                 TaskScheduler.action(localized, task.id, TaskReminderReceiver.UNPIN, R.string.notification_unpin))
                 .setContentIntent(TaskScheduler.detail(context, task.id))
+                .setDeleteIntent(TaskScheduler.pinnedDismissed(context, task.id))
                 .setOngoing(true)
                 .setAutoCancel(false)
                 .setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .addExtras(Bundle().apply { putString(PRESENTATION, presentation) })
                 .build()
+            notification.flags = notification.flags or Notification.FLAG_NO_CLEAR or Notification.FLAG_ONGOING_EVENT
             try { manager.notify(tag, 0, notification) } catch (_: SecurityException) { }
         }
     }
