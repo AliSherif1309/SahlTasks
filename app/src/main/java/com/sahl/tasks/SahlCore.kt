@@ -137,7 +137,9 @@ object Fmt {
         else -> {
             val d = LocalDate.ofEpochDay(epochDay)
             val loc = c.resources.configuration.locales[0] ?: Locale.getDefault()
-            val pattern = if (d.year == LocalDate.ofEpochDay(today).year) "EEE d MMM" else "d MMM yyyy"
+            val todayDate = LocalDate.ofEpochDay(today)
+            val showYear = d.year != todayDate.year || (epochDay < today && d.monthValue != todayDate.monthValue)
+            val pattern = if (showYear) "d MMM yyyy" else "EEE d MMM"
             d.format(DateTimeFormatter.ofPattern(pattern, loc))
         }
     }

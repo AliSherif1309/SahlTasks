@@ -78,8 +78,8 @@ object TickTickImporter {
         "1" -> 1; "3" -> 2; "5" -> 3; else -> 0
     }
 
-    /** Status 0 = normal; 1 (completed) and 2 (archived/completed) are both completed. */
-    fun isCompletedStatus(raw: String): Boolean = raw.trim().let { it == "1" || it == "2" }
+    /** Status 0 = normal; 1 (completed), 2 (archived/completed), and -1 (won't do) are closed. */
+    fun isCompletedStatus(raw: String): Boolean = raw.trim().let { it == "1" || it == "2" || it == "-1" }
 
     /** Normalize TickTick variants while retaining calendar selectors and finite limits. */
     fun parseRepeat(raw: String): String {

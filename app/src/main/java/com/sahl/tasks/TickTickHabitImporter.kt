@@ -130,8 +130,12 @@ object TickTickHabitImporter {
             val target = goal?.groupValues?.get(1)?.toIntOrNull()?.coerceAtLeast(1) ?: 1
             val unit = goal?.groupValues?.get(2).orEmpty().trim()
             val countGoal = target > 1 || (unit.isNotEmpty() && !unit.equals("Count", true))
-            val reminder = Regex("(?<![\\d:])([01]\\d|2[0-3]):([0-5]\\d)(?![\\d:])").find(fields["reminder"].orEmpty())
-                ?.let { it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt() }
+            val reminders = normalizeHabitReminderTimes(
+                Regex("(?<![\\d:])([01]\\d|2[0-3]):([0-5]\\d)(?![\\d:])")
+                    .findAll(fields["reminder"].orEmpty())
+                    .map { it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt() }
+                    .toList()
+            )
             val frequency = key(fields["frequency"].orEmpty())
             val weekly = Regex("^(\\d+)\\s*(?:days per week|times a week|/week)$").matchEntire(frequency)
                 ?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 7)
@@ -144,8 +148,9 @@ object TickTickHabitImporter {
                 weekdaysCsv = weekdays.joinToString(","), weeklyTarget = weekly ?: 1,
                 goalType = if (countGoal) HabitGoal.COUNT else HabitGoal.CHECK, targetCount = target,
                 unitLabel = if (unit.equals("Count", true)) "" else unit,
-                reminderTimeMin = reminder, isArchived = fields["habit status"].equals("ARCHIVED", true),
-                sortOrder = index.toLong(), createdAt = start?.atStartOfDay(zone)?.toInstant()?.toEpochMilli() ?: now, updatedAt = now)
+                reminderTimeMin = reminders.firstOrNull(), isArchived = fields["habit status"].equals("ARCHIVED", true),
+                sortOrder = index.toLong(), createdAt = start?.atStartOfDay(zone)?.toInstant()?.toEpochMilli() ?: now, updatedAt = now,
+                extraReminderTimes = reminders.drop(1))
             habits.add(habit)
             val headers = rows[3].orEmpty()
             fun column(name: String, fallback: Int) = headers.entries.firstOrNull { it.value.trim().equals(name, true) }?.key ?: fallback
@@ -178,7 +183,7 @@ object TickTickHabitImporter {
                 name = source.name, notes = source.notes, frequencyType = source.frequencyType,
                 weekdaysCsv = source.weekdaysCsv, weeklyTarget = source.weeklyTarget, goalType = source.goalType,
                 targetCount = source.targetCount, unitLabel = source.unitLabel, reminderTimeMin = source.reminderTimeMin,
-                isArchived = source.isArchived)
+                extraReminderTimes = source.extraReminderTimes, isArchived = source.isArchived)
             val h = if (old != candidate) candidate.copy(updatedAt = now) else candidate
             ids[source.id] = h.id
             byName[key(h.name)] = h

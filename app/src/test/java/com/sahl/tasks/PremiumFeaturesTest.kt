@@ -202,4 +202,15 @@ class PremiumFeaturesTest {
             NotificationHelper.setStatusBarEnabled(app, false)
         }
     }
+
+    @Test fun fmtDateShowsYearForEarlierMonthsInSameYear() {
+        val app = RuntimeEnvironment.getApplication()
+        val today = LocalDate.of(2026, 12, 11).toEpochDay()
+        assertTrue(Fmt.date(app, LocalDate.of(2026, 1, 13).toEpochDay(), today).contains("2026"))
+        assertTrue(Fmt.date(app, LocalDate.of(2026, 11, 27).toEpochDay(), today).contains("2026"))
+        assertFalse(Fmt.date(app, LocalDate.of(2026, 12, 8).toEpochDay(), today).contains("2026"))
+        assertFalse(Fmt.date(app, LocalDate.of(2026, 12, 20).toEpochDay(), today).contains("2026"))
+        assertTrue(Fmt.date(app, LocalDate.of(2025, 9, 1).toEpochDay(), today).contains("2025"))
+        assertTrue(Fmt.date(app, LocalDate.of(2027, 1, 13).toEpochDay(), today).contains("2027"))
+    }
 }
