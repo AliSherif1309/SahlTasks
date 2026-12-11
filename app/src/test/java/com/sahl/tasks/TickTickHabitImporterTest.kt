@@ -135,6 +135,7 @@ class TickTickHabitImporterTest {
         assertEquals(HabitFrequency.WEEKDAYS, h.frequencyType)
         assertEquals("2,5", h.weekdaysCsv)
         assertEquals(300, h.reminderTimeMin)
+        assertEquals(listOf(1140), h.extraReminderTimes)
         assertTrue(h.isArchived)
         assertEquals(LocalDate.of(2026, 1, 1).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli(), h.createdAt)
         assertEquals(listOf(10, 4), parsed.logs.map { it.value })
@@ -142,6 +143,7 @@ class TickTickHabitImporterTest {
         assertEquals(LocalDate.of(2026, 1, 3).toEpochDay(), parsed.logs.first().epochDay)
         assertEquals(HabitGoal.CHECK, parsed.habits[1].goalType)
         assertNull(parsed.habits[1].reminderTimeMin)
+        assertTrue(parsed.habits[1].extraReminderTimes.isEmpty())
     }
 
     @Test fun importsNamedTickTickHabitsWithNormalArchivedAndPartialLogs() {
@@ -163,6 +165,7 @@ class TickTickHabitImporterTest {
         assertEquals("2,5", parsed.habits.first().weekdaysCsv)
         assertEquals(3, parsed.habits.last().weeklyTarget)
         assertEquals(300, parsed.habits.first().reminderTimeMin)
+        assertEquals(listOf(1140), parsed.habits.first().extraReminderTimes)
         assertNull(parsed.habits[1].reminderTimeMin)
         assertEquals(listOf(4, 1, 1), parsed.logs.map { it.value })
         assertEquals("Read four minutes", parsed.logs.first().note)

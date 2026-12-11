@@ -71,6 +71,22 @@ class HabitReminderReceiverTest {
         send(TaskReminderReceiver.HABIT_REMINDER)
         val notifications = shadowOf(app.getSystemService(NotificationManager::class.java))
         assertTrue(notifications.allNotifications.isNotEmpty())
+        val posted = app.getSystemService(NotificationManager::class.java)
+            .activeNotifications.firstOrNull { it.tag == "habit:$id" }?.notification
+        assertNotNull(posted)
+        assertTrue(posted!!.flags and android.app.Notification.FLAG_NO_CLEAR != 0)
+        assertTrue(posted.flags and android.app.Notification.FLAG_ONGOING_EVENT != 0)
+        assertNotNull(posted.deleteIntent)
+
+        // Simulate Clear All wiping notifications, then deleteIntent silently re-posting while incomplete.
+        app.getSystemService(NotificationManager::class.java).cancelAll()
+        assertTrue(notifications.allNotifications.isEmpty())
+        send(TaskReminderReceiver.HABIT_DISMISSED)
+        val reposted = app.getSystemService(NotificationManager::class.java)
+            .activeNotifications.firstOrNull { it.tag == "habit:$id" }?.notification
+        assertNotNull(reposted)
+        assertEquals(NotificationHelper.PINNED_CHANNEL, reposted!!.channelId)
+
         send(TaskReminderReceiver.HABIT_DONE)
         val handlerField = sync.javaClass.getDeclaredField("main").apply { isAccessible = true }
         val runnableField = sync.javaClass.getDeclaredField("exportRunnable").apply { isAccessible = true }
@@ -79,5 +95,25 @@ class HabitReminderReceiverTest {
         assertEquals(4, repo.db.habitLogs(id, today, today).single().value)
         assertTrue(notifications.allNotifications.isEmpty())
         assertTrue(shadowOf(app.getSystemService(AlarmManager::class.java)).scheduledAlarms.isNotEmpty())
+    }
+
+    @Test fun missedHabitReminderTodayIsCaughtUpOnRefreshAndClearedWhenLogged() {
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val zone = java.time.ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val noon = today.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val id = "missed-habit-test"
+        TaskDb(app).use { db ->
+            db.upsert(Habit(id, "Quran", reminderTimeMin = 5 * 60))
+            TaskScheduler.refresh(app, db, updateWidgets = false, now = noon)
+            val notif = manager.activeNotifications.firstOrNull { it.tag == "habit:$id" }?.notification
+            assertNotNull(notif)
+            assertTrue(notif!!.flags and android.app.Notification.FLAG_NO_CLEAR != 0)
+
+            db.upsert(HabitLog(id, today.toEpochDay(), 1, "", noon + 1))
+            TaskScheduler.refresh(app, db, updateWidgets = false, now = noon + 1000)
+            assertNull(manager.activeNotifications.firstOrNull { it.tag == "habit:$id" })
+        }
     }
 }

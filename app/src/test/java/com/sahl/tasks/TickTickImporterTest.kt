@@ -190,4 +190,12 @@ class TickTickImporterTest {
     fun rejectsCsvWithoutTickTickHeader() {
         TickTickImporter.import("colA,colB\n1,2\n", emptyList())
     }
+
+    @Test
+    fun treatsWontDoStatusAsCompleted() {
+        assertTrue(TickTickImporter.isCompletedStatus("1"))
+        assertTrue(TickTickImporter.isCompletedStatus("2"))
+        assertTrue(TickTickImporter.isCompletedStatus("-1"))
+        assertFalse(TickTickImporter.isCompletedStatus("0"))
+    }
 }
