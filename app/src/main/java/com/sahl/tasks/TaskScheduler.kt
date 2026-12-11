@@ -46,7 +46,10 @@ object TaskScheduler {
                 now: Long = System.currentTimeMillis(), forcePinnedTaskId: String? = null) {
         val zone = ZoneId.systemDefault()
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val tasks = db.tasks().filter { !it.isCompleted && it.trashedAt == 0L }
+        val allTasks = db.tasks()
+        val tasks = allTasks.filter { !it.isCompleted && it.trashedAt == 0L }
+        val startOfTodayMs = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val completedToday = allTasks.count { it.isCompleted && it.trashedAt == 0L && it.completedAt >= startOfTodayMs }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val previous = prefs.all
         val update = prefs.edit()
@@ -131,7 +134,7 @@ object TaskScheduler {
         val prayerDue = tasks.filter { it.isPinnedNotification && it.prayerAnchor.isNotEmpty() }
             .associate { it.id to dueAt(it, zone, prayers) }
         NotificationHelper.refreshPinned(context, tasks, prayerDue, forcePinnedTaskId)
-        NotificationHelper.refreshStatusBar(context, tasks, day)
+        NotificationHelper.refreshStatusBar(context, tasks, day, completedToday = completedToday)
         MorningBriefingScheduler.refresh(context, now, zone)
 
         refreshHabits(context, db, now, zone)
@@ -380,6 +383,9 @@ object TaskScheduler {
 
     internal fun statusBarBroadcast(context: Context, action: String): PendingIntent =
         broadcast(context, action, null)
+
+    internal fun completeBroadcast(context: Context, id: String): PendingIntent =
+        broadcast(context, TaskReminderReceiver.COMPLETE, id)
 
     private fun broadcast(context: Context, action: String, id: String? = null): PendingIntent =
         PendingIntent.getBroadcast(context, 0, Intent(context, TaskReminderReceiver::class.java).apply {
