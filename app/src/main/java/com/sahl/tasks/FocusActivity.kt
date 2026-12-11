@@ -36,6 +36,7 @@ class FocusActivity : SahlActivity() {
     )
     private var presetIndex = 0
     private var minutes = 25
+    private var stopwatchMode = false
     private var selectedTaskId: String? = null
     private var tasks = emptyList<Task>()
     private var displayedSession: FocusTimer.Session? = null
@@ -65,6 +66,7 @@ class FocusActivity : SahlActivity() {
         }
         presetIndex = savedInstanceState?.getInt(PRESET, 0) ?: 0
         minutes = savedInstanceState?.getInt(MINUTES, 25) ?: 25
+        stopwatchMode = savedInstanceState?.getBoolean("stopwatch_mode", false) ?: false
         selectedTaskId = if (savedInstanceState != null) savedInstanceState.getString(EXTRA_TASK_ID)
             else intent.getStringExtra(EXTRA_TASK_ID)
 
@@ -107,6 +109,7 @@ class FocusActivity : SahlActivity() {
         super.onSaveInstanceState(outState)
         outState.putInt(PRESET, presetIndex)
         outState.putInt(MINUTES, minutes)
+        outState.putBoolean("stopwatch_mode", stopwatchMode)
         outState.putString(EXTRA_TASK_ID, selectedTaskId)
     }
 
@@ -121,8 +124,10 @@ class FocusActivity : SahlActivity() {
         displayedSession = session
         body.removeAllViews()
         val timer = SahlUi.card(this, p)
-        val isBreak = session?.isBreak ?: (presets.getOrNull(presetIndex)?.isBreak == true)
+        val isStopwatch = session?.isStopwatch ?: stopwatchMode
+        val isBreak = !isStopwatch && (session?.isBreak ?: (presets.getOrNull(presetIndex)?.isBreak == true))
         val status = when {
+            session == null && isStopwatch -> R.string.focus_mode_stopwatch
             session == null -> if (isBreak) R.string.focus_break else R.string.focus_title
             session.started == null -> R.string.focus_paused
             isBreak -> R.string.focus_break_running
@@ -154,34 +159,54 @@ class FocusActivity : SahlActivity() {
     }
 
     private fun showSetup(isBreak: Boolean) {
+        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        modeRow.addView(SahlUi.chip(this, getString(R.string.focus_mode_pomo), R.drawable.ic_focus_timer, p, selected = !stopwatchMode) {
+            if (stopwatchMode) { stopwatchMode = false; render() }
+        }, SahlUi.lp(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, end = dp(8)))
+        modeRow.addView(SahlUi.chip(this, getString(R.string.focus_mode_stopwatch), R.drawable.ic_time, p, selected = stopwatchMode) {
+            if (!stopwatchMode) { stopwatchMode = true; render() }
+        })
+        body.addView(modeRow, SahlUi.lp(bottom = dp(10)))
+
         val setup = SahlUi.card(this, p, padDp = 8)
-        presets.forEachIndexed { index, preset ->
-            setup.addView(SahlUi.sheetRow(this, p, getString(preset.label, Fmt.number(this, preset.minutes)),
-                R.drawable.ic_focus_timer, selected = presetIndex == index) {
-                presetIndex = index
-                minutes = preset.minutes
-                render()
+        if (!stopwatchMode) {
+            presets.forEachIndexed { index, preset ->
+                setup.addView(SahlUi.sheetRow(this, p, getString(preset.label, Fmt.number(this, preset.minutes)),
+                    R.drawable.ic_focus_timer, selected = presetIndex == index) {
+                    presetIndex = index
+                    minutes = preset.minutes
+                    render()
+                })
+            }
+            val stepper = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            stepper.addView(SahlUi.iconButton(this, R.drawable.ic_focus_minus, getString(R.string.focus_fewer_minutes), p) {
+                adjustMinutes(-1)
             })
+            stepper.addView(SahlUi.label(this, getString(R.string.focus_custom_minutes, Fmt.number(this, minutes)), p)
+                .apply { gravity = Gravity.CENTER }, SahlUi.lp(0, weight = 1f))
+            stepper.addView(SahlUi.iconButton(this, R.drawable.ic_add, getString(R.string.focus_more_minutes), p) {
+                adjustMinutes(1)
+            })
+            setup.addView(stepper)
         }
-        val stepper = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        stepper.addView(SahlUi.iconButton(this, R.drawable.ic_focus_minus, getString(R.string.focus_fewer_minutes), p) {
-            adjustMinutes(-1)
-        })
-        stepper.addView(SahlUi.label(this, getString(R.string.focus_custom_minutes, Fmt.number(this, minutes)), p)
-            .apply { gravity = Gravity.CENTER }, SahlUi.lp(0, weight = 1f))
-        stepper.addView(SahlUi.iconButton(this, R.drawable.ic_add, getString(R.string.focus_more_minutes), p) {
-            adjustMinutes(1)
-        })
-        setup.addView(stepper)
-        if (!isBreak) {
+        if (stopwatchMode || !isBreak) {
             val title = tasks.firstOrNull { it.id == selectedTaskId }?.title ?: getString(R.string.none)
             setup.addView(SahlUi.sheetRow(this, p, getString(R.string.focus_link_task), R.drawable.ic_list, trailing = title) { pickTask() })
         }
         body.addView(setup, SahlUi.lp(bottom = dp(8)))
-        addControl(body, if (isBreak) R.string.focus_start_break else R.string.start_focus, primary = true) {
+        val startLabel = when {
+            stopwatchMode -> R.string.focus_start_stopwatch
+            isBreak -> R.string.focus_start_break
+            else -> R.string.start_focus
+        }
+        addControl(body, startLabel, primary = true) {
             val duration = minutes
             val taskId = selectedTaskId
-            runCommand { db -> FocusTimer.start(repo.app, db, duration, isBreak, taskId) }
+            val sw = stopwatchMode
+            runCommand { db ->
+                if (sw) FocusTimer.startStopwatch(repo.app, db, taskId)
+                else FocusTimer.start(repo.app, db, duration, isBreak, taskId)
+            }
             NotificationHelper.requestPermission(this, NOTIFICATION_REQUEST)
         }
     }
@@ -219,8 +244,10 @@ class FocusActivity : SahlActivity() {
             runCommand { db -> FocusTimer.complete(repo.app, db, session.id) }
         }
         addControl(body, R.string.focus_reset) {
-            minutes = (session.duration / FocusTimer.MINUTE_MS).toInt()
-            presetIndex = presets.indexOfFirst { it.minutes == minutes && it.isBreak == session.isBreak }
+            if (!session.isStopwatch) {
+                minutes = (session.duration / FocusTimer.MINUTE_MS).toInt()
+                presetIndex = presets.indexOfFirst { it.minutes == minutes && it.isBreak == session.isBreak }
+            }
             selectedTaskId = session.taskId
             runCommand { FocusTimer.stop(repo.app, session.id) }
         }
@@ -267,15 +294,22 @@ class FocusActivity : SahlActivity() {
     }
 
     private fun updateClock(session: FocusTimer.Session?) {
-        val remaining = session?.remaining(FocusTimer.clock(this)) ?: (minutes * FocusTimer.MINUTE_MS)
-        val seconds = (remaining + 999) / 1000
+        val clock = FocusTimer.clock(this)
+        val seconds = when {
+            session != null && session.isStopwatch -> session.elapsed(clock) / 1000
+            session != null -> (session.remaining(clock) + 999) / 1000
+            stopwatchMode -> 0L
+            else -> minutes * 60L
+        }
         val clockText = getString(R.string.focus_clock, digits.format(seconds / 60), digits.format(seconds % 60))
         if (countdown.text != clockText) countdown.text = clockText
-        if (session != null && session.started != null && remaining == 0L && expiryRequested != session.id) {
+        if (session != null && !session.isStopwatch && session.started != null &&
+            session.remaining(clock) == 0L && expiryRequested != session.id) {
             expiryRequested = session.id
             repo.io({ FocusTimer.reconcile(repo.app, it, session.id) }, failed = { expiryRequested = null })
         }
-        val awake = session != null && !session.isBreak && session.started != null && remaining > 0 && FocusTimer.keepAwake(this)
+        val awake = session != null && !session.isBreak && session.started != null &&
+            (session.isStopwatch || session.remaining(clock) > 0) && FocusTimer.keepAwake(this)
         val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         val keepingAwake = window.attributes.flags and flag != 0
         if (awake != keepingAwake) window.setFlags(if (awake) flag else 0, flag)

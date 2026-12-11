@@ -12,6 +12,9 @@ class TaskReminderReceiver : BroadcastReceiver() {
         const val REMINDER = "com.sahl.tasks.REMINDER"
         const val BRIEFING = "com.sahl.tasks.BRIEFING"
         const val UNPIN = "com.sahl.tasks.UNPIN"
+        const val PINNED_DISMISSED = "com.sahl.tasks.PINNED_DISMISSED"
+        const val STATUS_BAR_DISMISSED = "com.sahl.tasks.STATUS_BAR_DISMISSED"
+        const val HIDE_STATUS_BAR = "com.sahl.tasks.HIDE_STATUS_BAR"
         const val BOUNDARY = "com.sahl.tasks.DATE_BOUNDARY"
         const val COMPLETE = "com.sahl.tasks.COMPLETE"
         const val SNOOZE_15 = "com.sahl.tasks.SNOOZE_15"
@@ -27,8 +30,8 @@ class TaskReminderReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         val id = intent.data?.lastPathSegment
         when (action) {
-            COMPLETE, UNPIN, SNOOZE_15, SNOOZE_60, HABIT_REMINDER, HABIT_DONE -> if (id == null) return
-            REMINDER, BOUNDARY, BRIEFING -> Unit
+            COMPLETE, UNPIN, PINNED_DISMISSED, SNOOZE_15, SNOOZE_60, HABIT_REMINDER, HABIT_DONE -> if (id == null) return
+            REMINDER, BOUNDARY, BRIEFING, STATUS_BAR_DISMISSED, HIDE_STATUS_BAR -> Unit
             else -> if (action !in reschedule) return
         }
         val result = goAsync()
@@ -52,6 +55,21 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     intent.getIntExtra(MorningBriefingScheduler.EXTRA_TIME, MorningBriefingScheduler.time(repo.app)))
                 UNPIN -> db.task(requireNotNull(id))?.takeIf { it.isPinnedNotification }?.let {
                     db.upsert(it.copy(isPinnedNotification = false, updatedAt = repo.stamp()))
+                }
+                PINNED_DISMISSED -> {
+                    TaskScheduler.refresh(repo.app, db, updateWidgets = false, forcePinnedTaskId = requireNotNull(id))
+                    return@io
+                }
+                STATUS_BAR_DISMISSED -> {
+                    if (NotificationHelper.statusBarEnabled(repo.app)) {
+                        val open = db.tasks().filter { !it.isCompleted && it.trashedAt == 0L }
+                        NotificationHelper.refreshStatusBar(repo.app, open, Fmt.today(), force = true)
+                    }
+                    return@io
+                }
+                HIDE_STATUS_BAR -> {
+                    NotificationHelper.setStatusBarEnabled(repo.app, false)
+                    return@io
                 }
                 COMPLETE -> {
                     val taskId = requireNotNull(id)

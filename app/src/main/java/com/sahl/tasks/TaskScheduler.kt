@@ -43,7 +43,7 @@ object TaskScheduler {
 
     /** Runs on the repository thread. Recorded triggers survive process death and delayed idle alarms. */
     fun refresh(context: Context, db: TaskDb, alarmFired: Boolean = false, updateWidgets: Boolean = true,
-                now: Long = System.currentTimeMillis()) {
+                now: Long = System.currentTimeMillis(), forcePinnedTaskId: String? = null) {
         val zone = ZoneId.systemDefault()
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val tasks = db.tasks().filter { !it.isCompleted && it.trashedAt == 0L }
@@ -130,7 +130,8 @@ object TaskScheduler {
         update.apply()
         val prayerDue = tasks.filter { it.isPinnedNotification && it.prayerAnchor.isNotEmpty() }
             .associate { it.id to dueAt(it, zone, prayers) }
-        NotificationHelper.refreshPinned(context, tasks, prayerDue)
+        NotificationHelper.refreshPinned(context, tasks, prayerDue, forcePinnedTaskId)
+        NotificationHelper.refreshStatusBar(context, tasks, day)
         MorningBriefingScheduler.refresh(context, now, zone)
 
         refreshHabits(context, db, now, zone)
@@ -138,7 +139,7 @@ object TaskScheduler {
         val boundary = broadcast(context, TaskReminderReceiver.BOUNDARY)
         val hasWidgets = if (updateWidgets) TasksWidgetProvider.refresh(context, db) else TasksWidgetProvider.hasWidgets(context)
         val hasHabitWidgets = if (updateWidgets) HabitsWidgetProvider.refresh(context, db) else HabitsWidgetProvider.hasWidgets(context)
-        val boundaryDay = if (hasWidgets || hasHabitWidgets || queryPrayers || db.habits().any { !it.isArchived && it.prayerAnchor.isNotEmpty() }) day + 1 else anchorDay?.minus(1)
+        val boundaryDay = if (hasWidgets || hasHabitWidgets || NotificationHelper.statusBarEnabled(context) || queryPrayers || db.habits().any { !it.isArchived && it.prayerAnchor.isNotEmpty() }) day + 1 else anchorDay?.minus(1)
         val midnight = boundaryDay?.let { runCatching { LocalDate.ofEpochDay(it).atStartOfDay(zone).toInstant().toEpochMilli() }.getOrNull() }
         if (midnight != null) manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, midnight, boundary)
         else manager.cancel(boundary)
@@ -373,6 +374,12 @@ object TaskScheduler {
 
     internal fun action(context: Context, id: String, action: String, label: Int): Notification.Action =
         Notification.Action.Builder(null, context.getString(label), broadcast(context, action, id)).build()
+
+    internal fun pinnedDismissed(context: Context, id: String): PendingIntent =
+        broadcast(context, TaskReminderReceiver.PINNED_DISMISSED, id)
+
+    internal fun statusBarBroadcast(context: Context, action: String): PendingIntent =
+        broadcast(context, action, null)
 
     private fun broadcast(context: Context, action: String, id: String? = null): PendingIntent =
         PendingIntent.getBroadcast(context, 0, Intent(context, TaskReminderReceiver::class.java).apply {

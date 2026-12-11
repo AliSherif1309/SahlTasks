@@ -22,6 +22,7 @@ internal object FocusTimer {
     private const val ID = "id"
     private const val TASK = "task"
     private const val BREAK = "break"
+    private const val STOPWATCH = "stopwatch"
     private const val DURATION = "duration"
     private const val LEFT = "left"
     private const val STARTED = "started"
@@ -38,19 +39,36 @@ internal object FocusTimer {
         val duration: Long,
         val leftAtStart: Long,
         val started: Clock?,
+        val isStopwatch: Boolean = false,
     ) {
-        fun remaining(now: Clock): Long {
-            val start = started ?: return leftAtStart
-            val elapsed = if (start.boot == now.boot && now.elapsed >= start.elapsed) {
+        private fun delta(now: Clock): Long {
+            val start = started ?: return 0L
+            val raw = if (start.boot == now.boot && now.elapsed >= start.elapsed) {
                 now.elapsed - start.elapsed
             } else now.wall - start.wall
-            return leftAtStart - elapsed.coerceIn(0L, leftAtStart)
+            return raw.coerceAtLeast(0L)
         }
 
-        fun pause(now: Clock): Session = copy(leftAtStart = remaining(now), started = null)
+        fun elapsed(now: Clock): Long =
+            if (isStopwatch) leftAtStart + delta(now)
+            else (duration - remaining(now)).coerceAtLeast(0L)
+
+        fun remaining(now: Clock): Long {
+            if (isStopwatch) return Long.MAX_VALUE
+            val start = started ?: return leftAtStart
+            val d = if (start.boot == now.boot && now.elapsed >= start.elapsed) {
+                now.elapsed - start.elapsed
+            } else now.wall - start.wall
+            return leftAtStart - d.coerceIn(0L, leftAtStart)
+        }
+
+        fun pause(now: Clock): Session =
+            if (isStopwatch) copy(leftAtStart = elapsed(now), started = null)
+            else copy(leftAtStart = remaining(now), started = null)
+
         fun resume(now: Clock): Session = copy(started = now)
         fun earnedMinutes(now: Clock): Int =
-            if (isBreak) 0 else ((duration - remaining(now)) / MINUTE_MS).toInt()
+            if (isBreak) 0 else (elapsed(now) / MINUTE_MS).toInt()
     }
 
     fun clock(context: Context) = Clock(
@@ -68,12 +86,14 @@ internal object FocusTimer {
         val started = getLong(STARTED, -1).takeIf { it >= 0 }?.let {
             Clock(it, getLong(WALL_START, 0), getInt(BOOT, -1))
         }
-        Session(id, getString(TASK, null), getBoolean(BREAK, false), getLong(DURATION, 0), getLong(LEFT, 0), started)
+        Session(id, getString(TASK, null), getBoolean(BREAK, false), getLong(DURATION, 0),
+            getLong(LEFT, 0), started, getBoolean(STOPWATCH, false))
     }
 
     private fun save(context: Context, session: Session) {
         check(prefs(context).edit().putString(ID, session.id).putString(TASK, session.taskId)
-            .putBoolean(BREAK, session.isBreak).putLong(DURATION, session.duration).putLong(LEFT, session.leftAtStart)
+            .putBoolean(BREAK, session.isBreak).putBoolean(STOPWATCH, session.isStopwatch)
+            .putLong(DURATION, session.duration).putLong(LEFT, session.leftAtStart)
             .putLong(STARTED, session.started?.elapsed ?: -1).putLong(WALL_START, session.started?.wall ?: 0)
             .putInt(BOOT, session.started?.boot ?: -1).commit())
     }
@@ -82,16 +102,24 @@ internal object FocusTimer {
     fun start(context: Context, db: TaskDb, minutes: Int, isBreak: Boolean, taskId: String?) {
         if (current(context) != null) return
         val duration = minutes.coerceIn(1, MAX_MINUTES) * MINUTE_MS
-        val session = Session(Ids.uuid(), taskId.takeUnless { isBreak }, isBreak, duration, duration, clock(context))
+        val session = Session(Ids.uuid(), taskId.takeUnless { isBreak }, isBreak, duration, duration, clock(context), false)
         save(context, session)
         NotificationHelper.clearFocusCompletion(context)
         arm(context, db, session, duration)
     }
 
+    fun startStopwatch(context: Context, db: TaskDb, taskId: String?) {
+        if (current(context) != null) return
+        val session = Session(Ids.uuid(), taskId, isBreak = false, duration = 0L, leftAtStart = 0L, started = clock(context), isStopwatch = true)
+        save(context, session)
+        NotificationHelper.clearFocusCompletion(context)
+        arm(context, db, session, 0L)
+    }
+
     fun pause(context: Context, db: TaskDb, id: String) {
         val session = current(context)?.takeIf { it.id == id && it.started != null } ?: return
         val now = clock(context)
-        if (session.remaining(now) == 0L) {
+        if (!session.isStopwatch && session.remaining(now) == 0L) {
             finish(context, db, session, now)
             return
         }
@@ -120,22 +148,29 @@ internal object FocusTimer {
         val session = current(context)?.takeIf { id == null || it.id == id } ?: return
         val started = session.started ?: return
         val now = clock(context)
-        val remaining = session.remaining(now)
-        if (remaining == 0L) {
-            finish(context, db, session, now)
-            return
+        if (!session.isStopwatch) {
+            val remaining = session.remaining(now)
+            if (remaining == 0L) {
+                finish(context, db, session, now)
+                return
+            }
+            val active = if (started.boot != now.boot || now.elapsed < started.elapsed) {
+                session.pause(now).resume(now).also { save(context, it) }
+            } else session
+            arm(context, db, active, remaining)
+        } else {
+            val active = if (started.boot != now.boot || now.elapsed < started.elapsed) {
+                session.pause(now).resume(now).also { save(context, it) }
+            } else session
+            arm(context, db, active, active.elapsed(now))
         }
-        val active = if (started.boot != now.boot || now.elapsed < started.elapsed) {
-            session.pause(now).resume(now).also { save(context, it) }
-        } else session
-        arm(context, db, active, remaining)
     }
 
     private fun finish(context: Context, db: TaskDb, session: Session, now: Clock) {
         val minutes = session.earnedMinutes(now)
         if (minutes > 0) {
             val start = session.started
-            val finishedAt = if (start == null || session.remaining(now) > 0) now.wall
+            val finishedAt = if (session.isStopwatch || start == null || session.remaining(now) > 0) now.wall
             else if (start.boot == now.boot && now.elapsed >= start.elapsed) now.wall - (now.elapsed - start.elapsed - session.leftAtStart)
             else start.wall + session.leftAtStart
             val day = Instant.ofEpochMilli(finishedAt).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
@@ -159,18 +194,20 @@ internal object FocusTimer {
         NotificationHelper.clearOngoingFocus(context)
     }
 
-    private fun arm(context: Context, db: TaskDb, session: Session, remaining: Long) {
-        val manager = context.getSystemService(AlarmManager::class.java)
-        val at = SystemClock.elapsedRealtime() + remaining
-        val pending = action(context, EXPIRE, session.id)
-        if (TaskScheduler.canUseExact(manager)) {
-            try {
-                manager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending)
-            } catch (_: SecurityException) {
-                manager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending)
-            }
-        } else manager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending)
-        NotificationHelper.showOngoingFocus(context, session, remaining, session.taskId?.let { db.task(it)?.title })
+    private fun arm(context: Context, db: TaskDb, session: Session, millis: Long) {
+        if (!session.isStopwatch) {
+            val manager = context.getSystemService(AlarmManager::class.java)
+            val at = SystemClock.elapsedRealtime() + millis
+            val pending = action(context, EXPIRE, session.id)
+            if (TaskScheduler.canUseExact(manager)) {
+                try {
+                    manager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending)
+                } catch (_: SecurityException) {
+                    manager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending)
+                }
+            } else manager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending)
+        }
+        NotificationHelper.showOngoingFocus(context, session, millis, session.taskId?.let { db.task(it)?.title })
     }
 }
 
