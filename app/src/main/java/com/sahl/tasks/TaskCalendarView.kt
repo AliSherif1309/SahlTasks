@@ -153,7 +153,7 @@ internal class TaskCalendarView(
                 } else {
                     val epoch = date.toEpochDay()
                     val isToday = date == todayDate
-                    val isSelected = epoch == selectedEpochDay
+                    val chosen = epoch == selectedEpochDay
                     val dayTasks = byDay[epoch].orEmpty()
                     val cell = LinearLayout(context).apply {
                         orientation = VERTICAL
@@ -162,7 +162,7 @@ internal class TaskCalendarView(
                         setPadding(dp(2), dp(3), dp(2), dp(3))
                         background = SahlUi.ripple(
                             when {
-                                isSelected -> SahlUi.shape(SahlUi.EMERALD, dp(12))
+                                chosen -> SahlUi.shape(SahlUi.EMERALD, dp(12))
                                 isToday -> SahlUi.shape(p.goldSoft, dp(12), dp(1), p.gold)
                                 else -> null
                             },
@@ -170,7 +170,7 @@ internal class TaskCalendarView(
                         )
                         isClickable = true
                         isFocusable = true
-                        isSelected = isSelected
+                        isSelected = chosen
                         setOnClickListener {
                             selectedEpochDay = epoch
                             render(lastTasks, lastToday)
@@ -178,9 +178,9 @@ internal class TaskCalendarView(
                     }
                     cell.addView(SahlUi.label(
                         context, date.format(dayFmt), p, 14f,
-                        bold = isSelected || isToday,
+                        bold = chosen || isToday,
                         color = when {
-                            isSelected -> Color.WHITE
+                            chosen -> Color.WHITE
                             isToday -> p.green
                             else -> p.ink
                         },
@@ -194,7 +194,7 @@ internal class TaskCalendarView(
                     }
                     val dotColors = dayTasks.take(3).map { t ->
                         when {
-                            isSelected -> SahlUi.GOLD
+                            chosen -> SahlUi.GOLD
                             epoch < today -> p.red
                             t.priority > 0 -> p.priorityColor(t.priority)
                             else -> p.green
