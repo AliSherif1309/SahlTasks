@@ -421,4 +421,7 @@
     <string name="focus_mode_pomo">بومودورو</string>
     <string name="focus_mode_stopwatch">ساعة إيقاف</string>
     <string name="focus_start_stopwatch">ابدأ ساعة الإيقاف</string>
+    <string name="notif_priority_high_badge">أولوية عالية</string>
+    <string name="notif_overdue_badge">متأخرة</string>
+    <string name="notif_timed_badge">تذكير محدد بوقت</string>
 </resources>

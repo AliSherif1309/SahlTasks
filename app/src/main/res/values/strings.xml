@@ -421,4 +421,7 @@
     <string name="focus_mode_pomo">Pomodoro</string>
     <string name="focus_mode_stopwatch">Stopwatch</string>
     <string name="focus_start_stopwatch">Start Stopwatch</string>
+    <string name="notif_priority_high_badge">High Priority</string>
+    <string name="notif_overdue_badge">Overdue</string>
+    <string name="notif_timed_badge">Timed Reminder</string>
 </resources>
