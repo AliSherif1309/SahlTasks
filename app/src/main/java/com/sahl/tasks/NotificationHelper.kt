@@ -20,6 +20,9 @@ import java.time.ZoneId
 internal object NotificationHelper {
     const val EMERALD = 0xFF0B5D4B.toInt()
     const val GOLD = 0xFFF5C84C.toInt()
+    const val AMBER = 0xFFF5C84C.toInt()
+    const val URGENT = 0xFFD94B4B.toInt()
+    enum class AlertTier { ROUTINE, TIME_SENSITIVE, URGENT }
     const val PERMISSION_REQUEST = 212
     const val PINNED_CHANNEL = "sahl_pinned_tasks"
     const val BRIEFING_CHANNEL = "sahl_daily_briefing"
@@ -75,6 +78,84 @@ internal object NotificationHelper {
         val expanded = card(context, R.layout.sahl_notif_expanded_alert, title, body)
         actions.forEach { builder.addAction(it) }
         return decorate(context, builder, title, body, expanded)
+    }
+
+    internal fun resolveTaskTier(task: Task, todayEpochDay: Long, nowMinuteOfDay: Int): AlertTier {
+        val dueDay = task.dueDateEpochDay
+        val isOverdue = dueDay != null && (
+            dueDay < todayEpochDay ||
+                (dueDay == todayEpochDay && task.dueTimeMin != null && task.dueTimeMin < nowMinuteOfDay && task.priority >= 3)
+            )
+        return when {
+            isOverdue -> AlertTier.URGENT
+            task.priority >= 3 ||
+                (task.priority >= 2 && (task.dueTimeMin != null || task.prayerAnchor.isNotEmpty())) ||
+                task.constantAlertIntervalMin > 0 -> AlertTier.TIME_SENSITIVE
+            else -> AlertTier.ROUTINE
+        }
+    }
+
+    fun taskAlert(
+        context: Context,
+        builder: Notification.Builder,
+        task: Task,
+        todayEpochDay: Long,
+        nowMinuteOfDay: Int,
+        vararg actions: Notification.Action,
+    ): Notification.Builder {
+        val tier = resolveTaskTier(task, todayEpochDay, nowMinuteOfDay)
+        val reminderChannelLabel = context.getString(R.string.reminder_channel)
+        if (tier == AlertTier.ROUTINE) {
+            return alert(context, builder, task.title, reminderChannelLabel, *actions)
+        }
+        val isUrgent = tier == AlertTier.URGENT
+        val accent = if (isUrgent) URGENT else AMBER
+        val badge = when {
+            isUrgent -> context.getString(R.string.notif_overdue_badge)
+            task.priority >= 3 -> context.getString(R.string.notif_priority_high_badge)
+            else -> context.getString(R.string.notif_timed_badge)
+        }
+        val subtitle = buildTaskSubtitle(context, task, todayEpochDay, reminderChannelLabel)
+        actions.forEach { builder.addAction(it) }
+        builder.setSmallIcon(R.drawable.ic_sahl_notif)
+            .setColor(accent)
+            .setContentTitle(task.title)
+            .setContentText("$badge · $subtitle")
+        runCatching {
+            val bgRes = if (isUrgent) R.drawable.bg_sahl_notif_urgent else R.drawable.bg_sahl_notif_amber
+            val badgeBgRes = if (isUrgent) R.drawable.bg_sahl_notif_badge_urgent else R.drawable.bg_sahl_notif_badge_amber
+            val badgeColor = if (isUrgent) 0xFFFF9E9E.toInt() else 0xFFFFD56B.toInt()
+            val subColor = if (isUrgent) 0xFFD6C4C7.toInt() else 0xD9FFFFFF.toInt()
+            fun buildPriorityRv(layoutRes: Int): RemoteViews = RemoteViews(context.packageName, layoutRes).apply {
+                setInt(R.id.sahl_notif_root, "setBackgroundResource", bgRes)
+                setInt(R.id.sahl_notif_badge, "setBackgroundResource", badgeBgRes)
+                setTextColor(R.id.sahl_notif_badge, badgeColor)
+                setTextViewText(R.id.sahl_notif_badge, badge)
+                setTextViewText(R.id.sahl_notif_title, task.title)
+                setTextColor(R.id.sahl_notif_subtitle, subColor)
+                setTextViewText(R.id.sahl_notif_subtitle, subtitle)
+            }
+            val collapsed = buildPriorityRv(R.layout.sahl_notif_priority_collapsed)
+            val expanded = buildPriorityRv(R.layout.sahl_notif_priority_expanded)
+            builder.setStyle(Notification.DecoratedCustomViewStyle())
+                .setCustomContentView(collapsed)
+                .setCustomBigContentView(expanded)
+        }
+        return builder
+    }
+
+    private fun buildTaskSubtitle(context: Context, task: Task, todayEpochDay: Long, fallback: String): String {
+        val dueDay = task.dueDateEpochDay
+        val dateStr = dueDay?.let { Fmt.date(context, it) }
+        val timeStr = task.dueTimeMin?.let { Fmt.time(context, it) }
+        return when {
+            dateStr != null && timeStr != null -> context.getString(R.string.pin_due_time, dateStr, timeStr)
+            timeStr != null -> timeStr
+            dateStr != null -> dateStr
+            task.prayerAnchor.isNotEmpty() -> context.getString(R.string.prayer_anchor)
+            dueDay != null && dueDay < todayEpochDay -> context.getString(R.string.overdue)
+            else -> fallback
+        }
     }
 
     fun briefing(context: Context, builder: Notification.Builder, title: String,

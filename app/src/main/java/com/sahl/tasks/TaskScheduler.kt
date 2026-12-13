@@ -442,15 +442,36 @@ object TaskScheduler {
         manager.createNotificationChannel(NotificationChannel(
             CHANNEL, localized.getString(R.string.reminder_channel), NotificationManager.IMPORTANCE_HIGH,
         ).apply { enableVibration(true) })
-        val notification = NotificationHelper.alert(localized, Notification.Builder(localized, CHANNEL), task.title, localized.getString(R.string.reminder_channel),
-            action(localized, task.id, TaskReminderReceiver.COMPLETE, R.string.notification_done),
-            action(localized, task.id, TaskReminderReceiver.SNOOZE_15, R.string.snooze_15),
-            action(localized, task.id, TaskReminderReceiver.SNOOZE_60, R.string.snooze_60))
-            .setContentIntent(detail(context, task.id))
-            .setAutoCancel(true)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .build()
-        manager.notify(task.id, 0, notification)
+        val nowTime = java.time.LocalTime.now()
+        val todayEpochDay = java.time.LocalDate.now().toEpochDay()
+        val nowMinuteOfDay = nowTime.hour * 60 + nowTime.minute
+        val doneAction = action(localized, task.id, TaskReminderReceiver.COMPLETE, R.string.notification_done)
+        val snooze15 = action(localized, task.id, TaskReminderReceiver.SNOOZE_15, R.string.snooze_15)
+        val snooze60 = action(localized, task.id, TaskReminderReceiver.SNOOZE_60, R.string.snooze_60)
+        fun buildTaskNotif(decorated: Boolean): android.app.Notification {
+            val b = Notification.Builder(localized, CHANNEL)
+            if (decorated) {
+                NotificationHelper.taskAlert(localized, b, task, todayEpochDay, nowMinuteOfDay, doneAction, snooze15, snooze60)
+            } else {
+                b.setSmallIcon(R.drawable.ic_sahl_notif)
+                    .setColor(NotificationHelper.GOLD)
+                    .setContentTitle(task.title)
+                    .setContentText(localized.getString(R.string.reminder_channel))
+                    .addAction(doneAction)
+                    .addAction(snooze15)
+                    .addAction(snooze60)
+            }
+            return b.setContentIntent(detail(context, task.id))
+                .setAutoCancel(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .build()
+        }
+        val posted = runCatching { manager.notify(task.id, 0, buildTaskNotif(true)) }
+        if (posted.isFailure) {
+            val ex = posted.exceptionOrNull()
+            if (ex is SecurityException) throw ex
+            manager.notify(task.id, 0, buildTaskNotif(false))
+        }
         true
     } catch (_: SecurityException) {
         false
