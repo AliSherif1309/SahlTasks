@@ -52,6 +52,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
                         val old = db.habitLogs(habitId, day, day).firstOrNull()
                         val value = if (habit.goalType == HabitGoal.CHECK) 1 else maxOf(old?.value ?: 0, habit.targetCount.coerceAtLeast(1))
                         db.upsert(HabitLog(habitId, day, value, old?.note.orEmpty(), repo.stamp()))
+                        SahlSound.playComplete(repo.app)
                     }
                     TaskScheduler.dismissHabit(repo.app, habitId)
                 }
@@ -83,6 +84,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
                 COMPLETE -> {
                     val taskId = requireNotNull(id)
                     db.setCompleted(taskId, true, System.currentTimeMillis(), repo.stamp())
+                    SahlSound.playComplete(repo.app)
                     TaskScheduler.dismiss(repo.app, taskId)
                 }
                 SNOOZE_15, SNOOZE_60 -> TaskScheduler.snooze(repo.app, db, requireNotNull(id), if (action == SNOOZE_15) 15 else 60)

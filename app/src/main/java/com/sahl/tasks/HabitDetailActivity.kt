@@ -301,7 +301,9 @@ class HabitDetailActivity : SahlActivity() {
     private fun checkIn(h: Habit, logs: List<HabitLog>, date: LocalDate) {
         val log = logs.firstOrNull { it.epochDay == date.toEpochDay() }
         val value = log?.value ?: 0
+        val target = if (h.goalType == HabitGoal.CHECK) 1 else h.targetCount.coerceAtLeast(1)
         fun update(count: Int) {
+            if (value < target && count >= target) SahlSound.playComplete(this)
             repo.setHabitLog(h.id, date.toEpochDay(), count, log?.note.orEmpty()) { reloadHistory() }
         }
         if (h.goalType == HabitGoal.CHECK) update(if (value > 0) 0 else 1)

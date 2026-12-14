@@ -81,7 +81,10 @@ class HabitsWidgetProvider : AppWidgetProvider() {
             val value = previous?.value ?: 0
             if (value >= target(habit)) return false
             db.upsert(HabitLog(id, day, value + 1, previous?.note.orEmpty(), stamp))
-            if (value + 1 == target(habit)) TaskScheduler.dismissHabit(context, id)
+            if (value + 1 == target(habit)) {
+                SahlSound.playComplete(context)
+                TaskScheduler.dismissHabit(context, id)
+            }
             return true
         }
 

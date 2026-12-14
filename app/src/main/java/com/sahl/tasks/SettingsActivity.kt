@@ -89,6 +89,7 @@ class SettingsActivity : SahlActivity() {
         })
         body.addView(appearCard, SahlUi.lp(bottom = dp(16)))
 
+        body.addView(completionSoundCard(), SahlUi.lp(bottom = dp(12)))
         body.addView(statusBarCard(), SahlUi.lp(bottom = dp(12)))
         body.addView(briefingCard(), SahlUi.lp(bottom = dp(16)))
 
@@ -226,6 +227,25 @@ class SettingsActivity : SahlActivity() {
         }
         scroll.addView(row)
         card.addView(scroll, SahlUi.lp())
+        return card
+    }
+
+    private fun completionSoundCard(): LinearLayout {
+        val card = SahlUi.card(this, p, padDp = 8)
+        fun render() {
+            val enabled = SahlSound.isEnabled(this)
+            card.removeAllViews()
+            card.addView(SahlUi.toggleRow(this, p, getString(R.string.completion_sound_title), R.drawable.ic_check, enabled) {
+                val next = !enabled
+                SahlSound.setEnabled(this, next)
+                if (next) SahlSound.playComplete(this)
+                render()
+            })
+            card.addView(SahlUi.label(this, getString(R.string.completion_sound_desc), p, 12.5f, color = p.muted),
+                SahlUi.lp(start = dp(10), end = dp(10), bottom = dp(6)))
+            SahlUi.applyFont(card)
+        }
+        render()
         return card
     }
 

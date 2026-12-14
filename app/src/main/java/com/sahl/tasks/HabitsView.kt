@@ -132,7 +132,11 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
             habits.forEach { h ->
                 val value = logs.firstOrNull { it.habitId == h.id && it.epochDay == selectedEpochDay }?.value ?: 0
                 val target = if (h.goalType == HabitGoal.CHECK) 1 else h.targetCount.coerceAtLeast(1)
-                fun save(next: Int) { val day = selectedEpochDay; repo.setHabitLog(h.id, day, next) { onMutated(); reload() } }
+                fun save(next: Int) {
+                    if (value < target && next >= target) SahlSound.playComplete(activity)
+                    val day = selectedEpochDay
+                    repo.setHabitLog(h.id, day, next) { onMutated(); reload() }
+                }
                 val card = LinearLayout(activity).apply {
                     orientation = VERTICAL; setPadding(dp(12), dp(16), dp(12), dp(16))
                     background = SahlUi.shape(p.surface, dp(16), dp(1), p.ring); elevation = dp(1).toFloat()

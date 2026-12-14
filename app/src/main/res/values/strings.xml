@@ -424,4 +424,6 @@
     <string name="notif_priority_high_badge">High Priority</string>
     <string name="notif_overdue_badge">Overdue</string>
     <string name="notif_timed_badge">Timed Reminder</string>
+    <string name="completion_sound_title">Completion sound</string>
+    <string name="completion_sound_desc">Play the Sahl Bloom chime when completing a task or habit.</string>
 </resources>
