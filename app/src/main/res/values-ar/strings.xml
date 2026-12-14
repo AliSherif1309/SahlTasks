@@ -424,4 +424,6 @@
     <string name="notif_priority_high_badge">أولوية عالية</string>
     <string name="notif_overdue_badge">متأخرة</string>
     <string name="notif_timed_badge">تذكير محدد بوقت</string>
+    <string name="completion_sound_title">صوت الإنجاز</string>
+    <string name="completion_sound_desc">تشغيل نغمة «تفتّح سهل» عند إكمال مهمة أو عادة.</string>
 </resources>

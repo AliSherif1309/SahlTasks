@@ -125,6 +125,7 @@ class MainActivity : SahlActivity() {
         updates = AppUpdates(this)
         repo = TaskRepo.get(this)
         sync = FolderSyncManager.get(this)
+        SahlSound.preload(this)
 
         if (savedInstanceState != null) {
             currentView = runCatching { SmartView.valueOf(savedInstanceState.getString(K_VIEW, SmartView.INBOX.name)) }.getOrDefault(SmartView.INBOX)
@@ -1049,6 +1050,7 @@ class MainActivity : SahlActivity() {
 
     private fun toggleComplete(t: Task) {
         val next = !t.isCompleted
+        if (next) SahlSound.playComplete(this)
         if (next && t.recurrenceRule.isNotEmpty()) {
             repo.completeRecurring(t) { successor, stamp ->
                 reload()
@@ -1133,6 +1135,7 @@ class MainActivity : SahlActivity() {
 
     private fun applyBatch(edit: TaskRepo.BatchEdit) {
         val ids = selectedTaskIds.toSet()
+        if (edit is TaskRepo.BatchEdit.Complete && ids.isNotEmpty()) SahlSound.playComplete(this)
         clearSelection()
         repo.editTasks(ids, edit) { reload() }
     }

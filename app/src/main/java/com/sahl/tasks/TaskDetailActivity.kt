@@ -299,6 +299,7 @@ class TaskDetailActivity : SahlActivity() {
     private fun toggleComplete() {
         val t = task ?: return
         val next = !t.isCompleted
+        if (next) SahlSound.playComplete(this)
         completeBtn.isEnabled = false
         flushTask {
             repo.setCompleted(t, next) {
