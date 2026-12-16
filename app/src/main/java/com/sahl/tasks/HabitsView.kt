@@ -59,6 +59,23 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
         2 -> text(R.string.habit_missed_two_days)
         else -> activity.getString(R.string.habit_missed_days_ago, daysAgo)
     }
+    private fun dayStatusBadge(bucket: HabitDayBucket, isToday: Boolean): TextView {
+        val isCatchUp = bucket == HabitDayBucket.CATCH_UP
+        val labelRes = when {
+            isCatchUp -> R.string.habit_badge_catchup
+            isToday -> R.string.habit_not_scheduled_today
+            else -> R.string.habit_badge_not_scheduled
+        }
+        return label(text(labelRes), 11f, true, if (isCatchUp) p.gold else p.muted).apply {
+            tag = "habit_day_status_badge"
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            background = if (isCatchUp) {
+                SahlUi.shape(p.goldSoft, dp(10), dp(1), p.gold)
+            } else {
+                SahlUi.shape(p.surface, dp(10), dp(1), p.ring)
+            }
+        }
+    }
     private fun missedBadge(h: Habit, missed: HabitMissedCatchup, today: LocalDate, target: Int, logs: List<HabitLog>): LinearLayout {
         val badgeText = missedLabel(missed.daysAgo)
         return LinearLayout(activity).apply {
@@ -168,55 +185,85 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
                 }
                 body.addView(empty, LayoutParams(MATCH_PARENT, 0, 1f))
             }
-            habits.forEach { h ->
-                val value = logs.firstOrNull { it.habitId == h.id && it.epochDay == selectedEpochDay }?.value ?: 0
-                val target = if (h.goalType == HabitGoal.CHECK) 1 else h.targetCount.coerceAtLeast(1)
-                fun save(next: Int) {
-                    if (value < target && next >= target) SahlSound.playComplete(activity)
-                    val day = selectedEpochDay
-                    repo.setHabitLog(h.id, day, next) { onMutated(); reload() }
-                }
-                val card = LinearLayout(activity).apply {
-                    orientation = VERTICAL; setPadding(dp(12), dp(16), dp(12), dp(16))
-                    background = SahlUi.shape(p.surface, dp(16), dp(1), p.ring); elevation = dp(1).toFloat()
-                    setOnClickListener { activity.startActivity(android.content.Intent(activity, HabitDetailActivity::class.java).putExtra(HabitDetailActivity.EXTRA_HABIT_ID, h.id)) }
-                    setOnLongClickListener { showActions(h); true }
-                }
-                val row = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
-                row.addView(View(activity).apply { background = SahlUi.shape(SahlUi.parseColor(h.colorHex, p.green), dp(2)) }, LayoutParams(dp(3), dp(56)).apply { marginEnd = dp(12) })
-                val info = LinearLayout(activity).apply { orientation = VERTICAL }
-                info.addView(label(h.name, 18f, true))
-                val frequency = text(when (h.frequencyType) { HabitFrequency.DAILY -> R.string.habit_daily; HabitFrequency.WEEKDAYS -> R.string.hd_custom_weekdays; else -> R.string.hd_weekly })
-                info.addView(label(frequency + " / " + activity.getString(R.string.habit_progress, value, target), 12f, color = p.muted))
-                info.addView(streak(HabitEngine.stats(h, logs, today).currentStreak), LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
-                if (!archived) {
-                    HabitEngine.recentMissedOccurrence(h, logs, today)?.let { missed ->
-                        info.addView(missedBadge(h, missed, today, target, logs), LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+            if (habits.isNotEmpty()) {
+                if (archived) {
+                    habits.forEach { h -> addHabitCard(HabitDayEntry(h, HabitDayBucket.SCHEDULED), true, selected, today, logs) }
+                } else {
+                    val isToday = selected == today
+                    val partition = HabitEngine.partitionForDay(habits, logs, selected, today)
+                    if (partition.scheduled.isEmpty()) {
+                        body.addView(label(text(if (isToday) R.string.habit_none_scheduled_today else R.string.habit_none_scheduled_day),
+                            14f, color = p.muted).apply { tag = "habit_no_scheduled_today" }, SahlUi.lp(top = dp(4), bottom = dp(8)))
+                    } else {
+                        partition.scheduled.forEach { addHabitCard(it, false, selected, today, logs) }
+                    }
+                    if (partition.other.isNotEmpty()) {
+                        body.addView(label(text(if (isToday) R.string.habit_not_scheduled_today else R.string.habit_not_scheduled_day),
+                            14f, true, p.muted).apply { tag = "habit_not_scheduled_header" }, SahlUi.lp(top = dp(20), bottom = dp(4)))
+                        partition.other.forEach { addHabitCard(it, false, selected, today, logs) }
                     }
                 }
-                row.addView(info, LayoutParams(0, WRAP_CONTENT, 1f))
-                if (!archived && h.goalType == HabitGoal.CHECK) {
-                    row.addView(SahlUi.iconButton(activity, R.drawable.ic_check, text(if (value >= target) R.string.habit_reset else R.string.habit_done), p,
-                        if (value >= target) Color.WHITE else p.green) { save(if (value >= target) 0 else target) }.apply {
-                        background = SahlUi.ripple(SahlUi.oval(if (value >= target) SahlUi.EMERALD else p.greenSoft), p.green, dp(26))
-                        isSelected = value >= target
-                    }, LayoutParams(dp(52), dp(52)).apply { marginStart = dp(8) })
-                }
-                card.addView(row)
-                if (!archived && h.goalType == HabitGoal.COUNT) {
-                    val controls = LinearLayout(activity).apply { gravity = Gravity.CENTER; background = SahlUi.shape(p.surfaceAlt, dp(24)) }
-                    controls.addView(SahlUi.iconButton(activity, R.drawable.ic_minus, text(R.string.habit_decrease), p) { save((value - 1).coerceAtLeast(0)) })
-                    controls.addView(label(activity.getString(R.string.habit_progress, value, target), 16f, true).apply { gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER }, LayoutParams(0, WRAP_CONTENT, 1f))
-                    controls.addView(SahlUi.iconButton(activity, R.drawable.ic_add, text(R.string.habit_increase), p) { save((value.toLong() + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) })
-                    card.addView(controls, SahlUi.lp(top = dp(12)))
-                    card.addView(progress(value, target), LayoutParams(MATCH_PARENT, dp(6)).apply { topMargin = dp(12) })
-                }
-                // The menu remains a separate accessible target without dominating the card.
-                row.addView(SahlUi.iconButton(activity, R.drawable.ic_more, text(R.string.habit_actions), p, p.muted) { showActions(h) })
-                body.addView(card, SahlUi.lp(top = dp(12)))
             }
             SahlUi.applyFont(body)
         })
+    }
+    private fun addHabitCard(entry: HabitDayEntry, archived: Boolean, selected: LocalDate, today: LocalDate, logs: List<HabitLog>) {
+        val h = entry.habit
+        val isNonScheduled = !archived && entry.bucket != HabitDayBucket.SCHEDULED
+        val value = logs.firstOrNull { it.habitId == h.id && it.epochDay == selectedEpochDay }?.value ?: 0
+        val target = if (h.goalType == HabitGoal.CHECK) 1 else h.targetCount.coerceAtLeast(1)
+        fun save(next: Int) {
+            if (value < target && next >= target) SahlSound.playComplete(activity)
+            val day = selectedEpochDay
+            repo.setHabitLog(h.id, day, next) { onMutated(); reload() }
+        }
+        val card = LinearLayout(activity).apply {
+            orientation = VERTICAL; setPadding(dp(12), dp(16), dp(12), dp(16))
+            background = SahlUi.shape(if (isNonScheduled) p.surfaceAlt else p.surface, dp(16), dp(1), p.ring)
+            elevation = if (isNonScheduled) 0f else dp(1).toFloat()
+            setOnClickListener { activity.startActivity(android.content.Intent(activity, HabitDetailActivity::class.java).putExtra(HabitDetailActivity.EXTRA_HABIT_ID, h.id)) }
+            setOnLongClickListener { showActions(h); true }
+        }
+        val row = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+        row.addView(View(activity).apply {
+            background = SahlUi.shape(SahlUi.parseColor(h.colorHex, p.green), dp(2))
+            alpha = if (!archived && entry.bucket == HabitDayBucket.NOT_SCHEDULED) 0.55f else 1f
+        }, LayoutParams(dp(3), dp(56)).apply { marginEnd = dp(12) })
+        val info = LinearLayout(activity).apply { orientation = VERTICAL }
+        info.addView(label(h.name, 18f, true))
+        if (isNonScheduled) {
+            info.addView(dayStatusBadge(entry.bucket, selected == today), LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                topMargin = dp(4); bottomMargin = dp(2)
+            })
+        }
+        val frequency = text(when (h.frequencyType) { HabitFrequency.DAILY -> R.string.habit_daily; HabitFrequency.WEEKDAYS -> R.string.hd_custom_weekdays; else -> R.string.hd_weekly })
+        info.addView(label(frequency + " / " + activity.getString(R.string.habit_progress, value, target), 12f, color = p.muted))
+        info.addView(streak(HabitEngine.stats(h, logs, today).currentStreak), LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        if (!archived) {
+            entry.recentMissed?.let { missed ->
+                info.addView(missedBadge(h, missed, today, target, logs), LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+            }
+        }
+        row.addView(info, LayoutParams(0, WRAP_CONTENT, 1f))
+        if (!archived && h.goalType == HabitGoal.CHECK) {
+            row.addView(SahlUi.iconButton(activity, R.drawable.ic_check, text(if (value >= target) R.string.habit_reset else R.string.habit_done), p,
+                if (value >= target) Color.WHITE else p.green) { save(if (value >= target) 0 else target) }.apply {
+                background = SahlUi.ripple(SahlUi.oval(if (value >= target) SahlUi.EMERALD else p.greenSoft), p.green, dp(26))
+                isSelected = value >= target
+            }, LayoutParams(dp(52), dp(52)).apply { marginStart = dp(8) })
+        }
+        card.addView(row)
+        if (!archived && h.goalType == HabitGoal.COUNT) {
+            val controls = LinearLayout(activity).apply { gravity = Gravity.CENTER; background = SahlUi.shape(p.surfaceAlt, dp(24)) }
+            controls.addView(SahlUi.iconButton(activity, R.drawable.ic_minus, text(R.string.habit_decrease), p) { save((value - 1).coerceAtLeast(0)) })
+            controls.addView(label(activity.getString(R.string.habit_progress, value, target), 16f, true).apply { gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER }, LayoutParams(0, WRAP_CONTENT, 1f))
+            controls.addView(SahlUi.iconButton(activity, R.drawable.ic_add, text(R.string.habit_increase), p) { save((value.toLong() + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) })
+            card.addView(controls, SahlUi.lp(top = dp(12)))
+            card.addView(progress(value, target), LayoutParams(MATCH_PARENT, dp(6)).apply { topMargin = dp(12) })
+        }
+        // The menu remains a separate accessible target without dominating the card.
+        row.addView(SahlUi.iconButton(activity, R.drawable.ic_more, text(R.string.habit_actions), p, p.muted) { showActions(h) })
+        body.addView(card, SahlUi.lp(top = dp(12)))
     }
     private fun showActions(h: Habit) {
         SahlUi.optionsSheet(activity, h.name, listOf(

@@ -12,6 +12,9 @@ data class HabitCalendarDay(val date: LocalDate, val status: HabitDayStatus, val
 data class HabitStats(val currentStreak: Int, val bestStreak: Int, val totalCompletions: Int,
     val completionRate30d: Double, val currentWeekProgress: Int)
 data class HabitMissedCatchup(val missedDate: LocalDate, val daysAgo: Int)
+enum class HabitDayBucket { SCHEDULED, CATCH_UP, NOT_SCHEDULED }
+data class HabitDayEntry(val habit: Habit, val bucket: HabitDayBucket, val recentMissed: HabitMissedCatchup? = null)
+data class HabitDayPartition(val scheduled: List<HabitDayEntry>, val other: List<HabitDayEntry>)
 
 /** Weekdays use ISO day numbers (Monday = 1). Weeks run Monday through Sunday. */
 object HabitEngine {
@@ -28,6 +31,7 @@ object HabitEngine {
         HabitFrequency.DAILY, HabitFrequency.WEEKLY_TARGET -> true
         HabitFrequency.WEEKDAYS -> date.dayOfWeek.value in h.weekdaysCsv.split(',').mapNotNull { it.trim().toIntOrNull() }
     }
+    internal fun scheduled(h: Habit, epochDay: Long): Boolean = scheduled(h, LocalDate.ofEpochDay(epochDay))
     internal fun isScheduledIndicator(h: Habit, date: LocalDate, status: HabitDayStatus, start: LocalDate?): Boolean {
         if (status == HabitDayStatus.DONE || status == HabitDayStatus.PARTIAL || status == HabitDayStatus.MISSED) return false
         if (start != null && date < start) return false
@@ -87,6 +91,33 @@ object HabitEngine {
             }
         }
         return null
+    }
+
+    /**
+     * Partitions habits for [selectedDate] into scheduled habits and non-scheduled habits
+     * (with recent missed catch-ups placed first in [HabitDayPartition.other]).
+     */
+    fun partitionForDay(
+        habits: List<Habit>,
+        logs: List<HabitLog>,
+        selectedDate: LocalDate,
+        today: LocalDate = selectedDate,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): HabitDayPartition {
+        val scheduledList = mutableListOf<HabitDayEntry>()
+        val catchUpList = mutableListOf<HabitDayEntry>()
+        val notScheduledList = mutableListOf<HabitDayEntry>()
+        for (h in habits) {
+            val missed = if (!h.isArchived) recentMissedOccurrence(h, logs, today, zone) else null
+            if (scheduled(h, selectedDate)) {
+                scheduledList += HabitDayEntry(h, HabitDayBucket.SCHEDULED, missed)
+            } else if (missed != null) {
+                catchUpList += HabitDayEntry(h, HabitDayBucket.CATCH_UP, missed)
+            } else {
+                notScheduledList += HabitDayEntry(h, HabitDayBucket.NOT_SCHEDULED, null)
+            }
+        }
+        return HabitDayPartition(scheduledList, catchUpList + notScheduledList)
     }
 
     fun calendar(h: Habit, logs: List<HabitLog>, year: Int, month: Int, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<List<HabitCalendarDay?>> {

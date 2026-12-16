@@ -218,4 +218,77 @@ class HabitEngineTest {
         assertNull("Archived habit should not surface catch-up",
             HabitEngine.recentMissedOccurrence(countHabit.copy(isArchived = true), emptyList(), tuesday, zone))
     }
+    @Test fun scheduledEpochDayMatchesLocalDate() {
+        val monday = LocalDate.of(2026, 12, 7)
+        val tuesday = LocalDate.of(2026, 12, 8)
+        val daily = Habit("d", "Daily", frequencyType = HabitFrequency.DAILY)
+        val weekly = Habit("w", "Weekly", frequencyType = HabitFrequency.WEEKLY_TARGET, weeklyTarget = 3)
+        val monWed = Habit("mw", "MonWed", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,3")
+
+        assertTrue(HabitEngine.scheduled(daily, tuesday.toEpochDay()))
+        assertTrue(HabitEngine.scheduled(weekly, tuesday.toEpochDay()))
+        assertTrue(HabitEngine.scheduled(monWed, monday.toEpochDay()))
+        assertFalse(HabitEngine.scheduled(monWed, tuesday.toEpochDay()))
+    }
+    @Test fun partitionForDaySeparatesScheduledCatchUpAndNotScheduled() {
+        val zone = ZoneId.of("UTC")
+        val createdAt = ZonedDateTime.of(2026, 12, 1, 8, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val tuesday = LocalDate.of(2026, 12, 8) // ISO day 2
+
+        val daily = Habit("daily", "Water", frequencyType = HabitFrequency.DAILY, createdAt = createdAt)
+        val tueThu = Habit("tue", "Reading", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "2,4", createdAt = createdAt)
+        val monCompleted = Habit("monDone", "Stretch", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,5", createdAt = createdAt)
+        val monMissed = Habit("monMissed", "Gym", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,5", createdAt = createdAt)
+
+        val logs = listOf(HabitLog("monDone", LocalDate.of(2026, 12, 7).toEpochDay(), 1))
+        val partition = HabitEngine.partitionForDay(
+            listOf(daily, monCompleted, tueThu, monMissed),
+            logs,
+            selectedDate = tuesday,
+            today = tuesday,
+            zone = zone,
+        )
+
+        assertEquals(listOf("daily", "tue"), partition.scheduled.map { it.habit.id })
+        assertTrue(partition.scheduled.all { it.bucket == HabitDayBucket.SCHEDULED })
+
+        assertEquals(listOf("monMissed", "monDone"), partition.other.map { it.habit.id })
+        assertEquals(HabitDayBucket.CATCH_UP, partition.other[0].bucket)
+        assertEquals(HabitMissedCatchup(LocalDate.of(2026, 12, 7), 1), partition.other[0].recentMissed)
+        assertEquals(HabitDayBucket.NOT_SCHEDULED, partition.other[1].bucket)
+        assertNull(partition.other[1].recentMissed)
+    }
+    @Test fun partitionForDayHandlesEmptyScheduledDayAndPreservesScheduledCatchUp() {
+        val zone = ZoneId.of("UTC")
+        val createdAt = ZonedDateTime.of(2026, 12, 1, 8, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val saturday = LocalDate.of(2026, 12, 12) // ISO day 6
+        val thursday = LocalDate.of(2026, 12, 10) // ISO day 4
+
+        val friMissed = Habit("friMissed", "Run", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,3,5", createdAt = createdAt)
+        val friDone = Habit("friDone", "Notes", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,3,5", createdAt = createdAt)
+        val weekendPartition = HabitEngine.partitionForDay(
+            listOf(friDone, friMissed),
+            listOf(HabitLog("friDone", LocalDate.of(2026, 12, 11).toEpochDay(), 1)),
+            selectedDate = saturday,
+            today = saturday,
+            zone = zone,
+        )
+        assertTrue(weekendPartition.scheduled.isEmpty())
+        assertEquals(listOf("friMissed", "friDone"), weekendPartition.other.map { it.habit.id })
+        assertEquals(HabitDayBucket.CATCH_UP, weekendPartition.other[0].bucket)
+        assertEquals(HabitDayBucket.NOT_SCHEDULED, weekendPartition.other[1].bucket)
+
+        val monThu = Habit("monThu", "Gym", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,4", createdAt = createdAt)
+        val thuPartition = HabitEngine.partitionForDay(
+            listOf(monThu),
+            emptyList(),
+            selectedDate = thursday,
+            today = thursday,
+            zone = zone,
+        )
+        assertEquals(1, thuPartition.scheduled.size)
+        assertTrue(thuPartition.other.isEmpty())
+        assertEquals(HabitDayBucket.SCHEDULED, thuPartition.scheduled[0].bucket)
+        assertEquals(HabitMissedCatchup(LocalDate.of(2026, 12, 7), 3), thuPartition.scheduled[0].recentMissed)
+    }
 }
