@@ -280,6 +280,7 @@ object SahlUi {
     fun wrappingField(ctx: Context, hint: String, p: Palette, maxLines: Int = 4) =
         field(ctx, hint, p, multiline = false).apply {
             isSingleLine = false
+            setRawInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
             setHorizontallyScrolling(false)
             this.maxLines = maxLines
         }
