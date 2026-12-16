@@ -226,12 +226,69 @@ object TaskScheduler {
     private const val HABIT_PREFS = "habit_alarm_ids"
 
     private const val HABIT_PRAYER_SLOT = MAX_HABIT_REMINDERS
+    internal const val HABIT_CATCHUP_SLOT = HABIT_PRAYER_SLOT + 1
+    internal const val HABIT_CATCHUP_TAG_PREFIX = "habit_catchup:"
+
+    internal data class HabitCatchupAlarm(val missedDate: LocalDate, val triggerAt: Long)
 
     private fun habitPrayerAnchor(habit: Habit): String? =
         habit.prayerAnchor.takeIf { it.isNotEmpty() }?.let {
             // Habit chips historically stored bare lowercase names.
             "${it.substringBefore(':').uppercase()}:${it.substringAfter(':', "0")}"
         }
+
+    internal fun nextHabitCatchupAlarm(
+        habit: Habit,
+        logs: List<HabitLog>,
+        now: Long,
+        zone: ZoneId,
+        prayers: List<AdhanUnionBridge.Prayer>,
+    ): HabitCatchupAlarm? {
+        if (habit.isArchived || habit.deletedAt != 0L) return null
+        if (!HabitEngine.isNonDaily(habit)) return null
+        val primaryTime = habit.reminderTimes().firstOrNull()
+        val prayer = habitPrayerAnchor(habit)
+        if (primaryTime == null && prayer == null) return null
+
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val start = HabitEngine.startDate(habit, zone)
+        val values = logs.filter { it.habitId == habit.id && it.deletedAt == 0L }
+            .associate { it.epochDay to it.value }
+
+        fun triggerOn(date: LocalDate): Long? =
+            if (primaryTime != null) {
+                date.atStartOfDay().plusMinutes(primaryTime.toLong()).atZone(zone).toInstant().toEpochMilli()
+            } else {
+                AdhanUnionBridge.resolve(requireNotNull(prayer), date.toEpochDay(), prayers, zone)
+            }
+
+        // Case 1: Yesterday was scheduled (on/after startDate) and is still MISSED (neither DONE nor PARTIAL),
+        // today is not scheduled and has no log yet, and today's catch-up time is still ahead.
+        val yesterday = today.minusDays(1)
+        if (!HabitEngine.scheduled(habit, today) &&
+            HabitEngine.scheduled(habit, yesterday) &&
+            (start == null || !yesterday.isBefore(start)) &&
+            (values[yesterday.toEpochDay()] ?: 0) == 0 &&
+            (values[today.toEpochDay()] ?: 0) == 0
+        ) {
+            val at = triggerOn(today)
+            if (at != null && at > now) return HabitCatchupAlarm(yesterday, at)
+        }
+
+        // Case 2: Today is scheduled (on/after startDate), still has no log (neither DONE nor PARTIAL),
+        // and tomorrow is not scheduled -> arm a single next-day follow-up reminder.
+        val tomorrow = today.plusDays(1)
+        if (HabitEngine.scheduled(habit, today) &&
+            !HabitEngine.scheduled(habit, tomorrow) &&
+            (start == null || !today.isBefore(start)) &&
+            (values[today.toEpochDay()] ?: 0) == 0
+        ) {
+            val at = triggerOn(tomorrow)
+            if (at != null && at > now) return HabitCatchupAlarm(today, at)
+        }
+
+        return null
+    }
 
     internal fun hasDueHabitReminderToday(
         habit: Habit, now: Long, zone: ZoneId, prayers: List<AdhanUnionBridge.Prayer>,
@@ -278,6 +335,17 @@ object TaskScheduler {
         PendingIntent.getBroadcast(context, HABIT_REQUEST_CODE, Intent(context, TaskReminderReceiver::class.java)
             .setAction(action).setData(habitUri(id)), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
+    private fun habitDoneBroadcast(context: Context, id: String, epochDay: Long, requestCode: Int): PendingIntent =
+        PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            Intent(context, TaskReminderReceiver::class.java)
+                .setAction(TaskReminderReceiver.HABIT_DONE)
+                .setData(habitUri(id).buildUpon().appendQueryParameter("day", epochDay.toString()).build())
+                .putExtra(TaskReminderReceiver.EXTRA_EPOCH_DAY, epochDay),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
     // The full ID and slot also live in the URI so hash collisions cannot alias Android intents.
     internal fun habitRequestCode(id: String, slot: Int): Int = id.hashCode() * 8 + slot
 
@@ -286,6 +354,13 @@ object TaskScheduler {
         val intent = Intent(context, TaskReminderReceiver::class.java)
             .setAction(TaskReminderReceiver.HABIT_REMINDER).setData(uri)
         return PendingIntent.getBroadcast(context, habitRequestCode(id, slot), intent, PendingIntent.FLAG_IMMUTABLE or flags)
+    }
+
+    private fun habitCatchupAlarm(context: Context, id: String, flags: Int): PendingIntent? {
+        val uri = habitUri(id).buildUpon().appendQueryParameter("slot", HABIT_CATCHUP_SLOT.toString()).build()
+        val intent = Intent(context, TaskReminderReceiver::class.java)
+            .setAction(TaskReminderReceiver.HABIT_CATCHUP_REMINDER).setData(uri)
+        return PendingIntent.getBroadcast(context, habitRequestCode(id, HABIT_CATCHUP_SLOT), intent, PendingIntent.FLAG_IMMUTABLE or flags)
     }
 
     internal fun habitUri(id: String): Uri = Uri.Builder().scheme("sahltasks").authority("habit").appendPath(id).build()
@@ -304,14 +379,16 @@ object TaskScheduler {
         val prayers = if (habits.any { it.prayerAnchor.isNotEmpty() }) AdhanUnionBridge.query(context) else emptyList()
         val todayDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val day = todayDate.toEpochDay()
-        val logs = db.habitLogs(from = day, to = day).associateBy { it.habitId }
+        val recentLogs = db.habitLogs(from = day - 1, to = day)
+        val logs = recentLogs.filter { it.epochDay == day }.associateBy { it.habitId }
+        val yesterdayLogs = recentLogs.filter { it.epochDay == day - 1 }.associateBy { it.habitId }
         val previous = prefs.getStringSet("ids", emptySet()).orEmpty()
         val storedDay = prefs.getLong("posted_day", Long.MIN_VALUE)
         val postedToday = if (storedDay == day) {
             prefs.getStringSet("posted_today", emptySet()).orEmpty().toMutableSet()
         } else {
             notifications.activeNotifications
-                .filter { it.id == 1 && it.tag?.startsWith("habit:") == true }
+                .filter { it.id == 1 && (it.tag?.startsWith("habit:") == true || it.tag?.startsWith(HABIT_CATCHUP_TAG_PREFIX) == true) }
                 .forEach { notifications.cancel(it.tag, 1) }
             mutableSetOf()
         }
@@ -324,6 +401,12 @@ object TaskScheduler {
             manager.cancel(alarm)
             alarm.cancel()
         }
+        fun schedule(at: Long, id: String, alarm: PendingIntent) {
+            if (canUseExact(manager)) {
+                try { manager.setAlarmClock(AlarmManager.AlarmClockInfo(at, habitDetail(context, id)), alarm) }
+                catch (_: SecurityException) { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm) }
+            } else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm)
+        }
         for (id in previous + allHabits.map { it.id }) {
             val legacy = Intent(context, TaskReminderReceiver::class.java)
                 .setAction(TaskReminderReceiver.HABIT_REMINDER).setData(habitUri(id))
@@ -332,20 +415,29 @@ object TaskScheduler {
         }
         for (habit in habits) {
             val target = if (habit.goalType == HabitGoal.CHECK) 1 else habit.targetCount.coerceAtLeast(1)
-            val completedToday = (logs[habit.id]?.value ?: 0) >= target
+            val todayValue = logs[habit.id]?.value ?: 0
+            val yesterdayValue = yesterdayLogs[habit.id]?.value ?: 0
+            val completedToday = todayValue >= target
             val alarms = nextHabitAlarms(habit, now, zone, completedToday, prayers)
             for ((slot, at) in alarms) {
                 val alarm = requireNotNull(habitAlarm(context, habit.id, slot, PendingIntent.FLAG_UPDATE_CURRENT))
-                if (canUseExact(manager)) {
-                    try { manager.setAlarmClock(AlarmManager.AlarmClockInfo(at, habitDetail(context, habit.id)), alarm) }
-                    catch (_: SecurityException) { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm) }
-                } else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm)
+                schedule(at, habit.id, alarm)
             }
             // Reconcile every slot even if the persisted alarm index was lost.
             for (slot in 0..HABIT_PRAYER_SLOT) {
                 if (slot !in alarms) cancel(habitAlarm(context, habit.id, slot, PendingIntent.FLAG_NO_CREATE))
             }
-            if (alarms.isNotEmpty()) armed.add(habit.id)
+            val catchup = nextHabitCatchupAlarm(habit, recentLogs, now, zone, prayers)
+            if (catchup != null) {
+                val alarm = requireNotNull(habitCatchupAlarm(context, habit.id, PendingIntent.FLAG_UPDATE_CURRENT))
+                schedule(catchup.triggerAt, habit.id, alarm)
+            } else {
+                cancel(habitCatchupAlarm(context, habit.id, PendingIntent.FLAG_NO_CREATE))
+            }
+            if (alarms.isNotEmpty() || catchup != null) armed.add(habit.id)
+            if (todayValue > 0 || yesterdayValue > 0 || !HabitEngine.isNonDaily(habit) || HabitEngine.scheduled(habit, todayDate)) {
+                dismissHabitCatchup(context, habit.id)
+            }
             if (completedToday || !HabitEngine.scheduled(habit, todayDate)) {
                 dismissHabit(context, habit.id)
             } else if ("habit:${habit.id}" !in activeHabitTags && hasDueHabitReminderToday(habit, now, zone, prayers)) {
@@ -359,7 +451,9 @@ object TaskScheduler {
         val activeIds = habits.mapTo(mutableSetOf()) { it.id }
         for (id in (previous + allHabits.map { it.id }) - activeIds) {
             for (slot in 0..HABIT_PRAYER_SLOT) cancel(habitAlarm(context, id, slot, PendingIntent.FLAG_NO_CREATE))
+            cancel(habitCatchupAlarm(context, id, PendingIntent.FLAG_NO_CREATE))
             dismissHabit(context, id)
+            dismissHabitCatchup(context, id)
         }
         prefs.edit()
             .putStringSet("ids", armed)
@@ -420,8 +514,68 @@ object TaskScheduler {
         }
     }
 
+    internal fun postHabitCatchup(
+        context: Context,
+        db: TaskDb,
+        id: String,
+        now: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Boolean {
+        val habit = db.habits().firstOrNull { it.id == id && !it.isArchived && it.deletedAt == 0L } ?: return false
+        if (!HabitEngine.isNonDaily(habit) || !canNotify(context)) return false
+        val todayDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val yesterday = todayDate.minusDays(1)
+        val start = HabitEngine.startDate(habit, zone)
+        if (HabitEngine.scheduled(habit, todayDate) || !HabitEngine.scheduled(habit, yesterday)) return false
+        if (start != null && yesterday.isBefore(start)) return false
+        val day = todayDate.toEpochDay()
+        val yDay = yesterday.toEpochDay()
+        val logs = db.habitLogs(id, yDay, day).associate { it.epochDay to it.value }
+        if ((logs[yDay] ?: 0) > 0 || (logs[day] ?: 0) > 0) {
+            dismissHabitCatchup(context, id)
+            return false
+        }
+        val localized = SahlUi.localize(context)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(
+            HABIT_CHANNEL, localized.getString(R.string.habit_reminder_channel), NotificationManager.IMPORTANCE_HIGH,
+        ).apply { enableVibration(true) })
+        val body = localized.getString(R.string.habit_catchup_notif_body)
+        val logYesterdayAction = Notification.Action.Builder(
+            null,
+            localized.getString(R.string.habit_catchup_log_yesterday),
+            habitDoneBroadcast(context, id, yDay, requestCode = habitRequestCode(id, HABIT_CATCHUP_SLOT)),
+        ).build()
+        val logTodayAction = Notification.Action.Builder(
+            null,
+            localized.getString(R.string.habit_catchup_log_today),
+            habitBroadcast(context, TaskReminderReceiver.HABIT_DONE, id),
+        ).build()
+        val notification = NotificationHelper.alert(
+            localized,
+            Notification.Builder(localized, HABIT_CHANNEL),
+            habit.name,
+            body,
+            logYesterdayAction,
+            logTodayAction,
+        )
+            .setContentIntent(habitDetail(context, id))
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .build()
+        return try {
+            manager.notify(HABIT_CATCHUP_TAG_PREFIX + id, 1, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
     internal fun dismissHabit(context: Context, id: String) =
         context.getSystemService(NotificationManager::class.java).cancel("habit:" + id, 1)
+
+    internal fun dismissHabitCatchup(context: Context, id: String) =
+        context.getSystemService(NotificationManager::class.java).cancel(HABIT_CATCHUP_TAG_PREFIX + id, 1)
 
     fun snooze(context: Context, db: TaskDb, id: String, minutes: Int) {
         val task = db.task(id) ?: return

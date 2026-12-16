@@ -11,11 +11,18 @@ enum class HabitDayStatus { DONE, PARTIAL, MISSED, NOT_SCHEDULED, FUTURE }
 data class HabitCalendarDay(val date: LocalDate, val status: HabitDayStatus, val scheduledIndicator: Boolean = false)
 data class HabitStats(val currentStreak: Int, val bestStreak: Int, val totalCompletions: Int,
     val completionRate30d: Double, val currentWeekProgress: Int)
+data class HabitMissedCatchup(val missedDate: LocalDate, val daysAgo: Int)
 
 /** Weekdays use ISO day numbers (Monday = 1). Weeks run Monday through Sunday. */
 object HabitEngine {
     internal fun startDate(h: Habit, zone: ZoneId = ZoneId.systemDefault()): LocalDate? =
         if (h.createdAt > 0L) Instant.ofEpochMilli(h.createdAt).atZone(zone).toLocalDate() else null
+
+    internal fun isNonDaily(h: Habit): Boolean {
+        if (h.frequencyType != HabitFrequency.WEEKDAYS) return false
+        val days = h.weekdaysCsv.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..7 }.toSet()
+        return days.isNotEmpty() && days.size < 7
+    }
 
     internal fun scheduled(h: Habit, date: LocalDate): Boolean = when (h.frequencyType) {
         HabitFrequency.DAILY, HabitFrequency.WEEKLY_TARGET -> true
@@ -52,6 +59,34 @@ object HabitEngine {
         if (h.frequencyType != HabitFrequency.WEEKLY_TARGET) return true
         val completed = (week(today).toEpochDay()..day).count { done(h, logged[it] ?: 0) }
         return completed < h.weeklyTarget.coerceAtLeast(1)
+    }
+
+    /**
+     * Returns the most recent missed scheduled occurrence of a non-daily habit within [lookbackDays]
+     * (strictly on or after [startDate]), provided the habit is active, not yet completed today,
+     * and no later day after the missed occurrence was already completed.
+     */
+    fun recentMissedOccurrence(
+        h: Habit,
+        logs: List<HabitLog>,
+        today: LocalDate,
+        zone: ZoneId = ZoneId.systemDefault(),
+        lookbackDays: Int = 3,
+    ): HabitMissedCatchup? {
+        if (h.isArchived || h.deletedAt != 0L || !isNonDaily(h) || lookbackDays <= 0) return null
+        val logged = values(logs, h.id)
+        if (done(h, logged[today.toEpochDay()] ?: 0)) return null
+        val start = startDate(h, zone)
+        for (offset in 1..lookbackDays) {
+            val date = today.minusDays(offset.toLong())
+            if (start != null && date < start) break
+            val value = logged[date.toEpochDay()] ?: 0
+            if (done(h, value)) return null
+            if (scheduled(h, date)) {
+                return if (value == 0) HabitMissedCatchup(date, offset) else null
+            }
+        }
+        return null
     }
 
     fun calendar(h: Habit, logs: List<HabitLog>, year: Int, month: Int, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<List<HabitCalendarDay?>> {

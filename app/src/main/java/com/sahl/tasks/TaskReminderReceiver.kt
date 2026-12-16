@@ -8,8 +8,10 @@ import android.util.Log
 class TaskReminderReceiver : BroadcastReceiver() {
     companion object {
         const val HABIT_REMINDER = "com.sahl.tasks.HABIT_REMINDER"
+        const val HABIT_CATCHUP_REMINDER = "com.sahl.tasks.HABIT_CATCHUP_REMINDER"
         const val HABIT_DONE = "com.sahl.tasks.HABIT_DONE"
         const val HABIT_DISMISSED = "com.sahl.tasks.HABIT_DISMISSED"
+        const val EXTRA_EPOCH_DAY = "epoch_day"
         const val REMINDER = "com.sahl.tasks.REMINDER"
         const val BRIEFING = "com.sahl.tasks.BRIEFING"
         const val UNPIN = "com.sahl.tasks.UNPIN"
@@ -31,7 +33,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         val id = intent.data?.lastPathSegment
         when (action) {
-            COMPLETE, UNPIN, PINNED_DISMISSED, SNOOZE_15, SNOOZE_60, HABIT_REMINDER, HABIT_DONE, HABIT_DISMISSED -> if (id == null) return
+            COMPLETE, UNPIN, PINNED_DISMISSED, SNOOZE_15, SNOOZE_60, HABIT_REMINDER, HABIT_CATCHUP_REMINDER, HABIT_DONE, HABIT_DISMISSED -> if (id == null) return
             REMINDER, BOUNDARY, BRIEFING, STATUS_BAR_DISMISSED, HIDE_STATUS_BAR -> Unit
             else -> if (action !in reschedule) return
         }
@@ -40,6 +42,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
         repo.io({ db ->
             when (action) {
                 HABIT_REMINDER -> TaskScheduler.postHabit(repo.app, db, requireNotNull(id))
+                HABIT_CATCHUP_REMINDER -> TaskScheduler.postHabitCatchup(repo.app, db, requireNotNull(id))
                 HABIT_DISMISSED -> {
                     TaskScheduler.postHabit(repo.app, db, requireNotNull(id), silent = true)
                     return@io
@@ -48,13 +51,14 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     val habitId = requireNotNull(id)
                     val habit = db.habits().firstOrNull { it.id == habitId && !it.isArchived && it.deletedAt == 0L }
                     if (habit != null) {
-                        val day = java.time.LocalDate.now().toEpochDay()
+                        val day = intent.getLongExtra(EXTRA_EPOCH_DAY, java.time.LocalDate.now().toEpochDay())
                         val old = db.habitLogs(habitId, day, day).firstOrNull()
                         val value = if (habit.goalType == HabitGoal.CHECK) 1 else maxOf(old?.value ?: 0, habit.targetCount.coerceAtLeast(1))
                         db.upsert(HabitLog(habitId, day, value, old?.note.orEmpty(), repo.stamp()))
                         SahlSound.playComplete(repo.app)
                     }
                     TaskScheduler.dismissHabit(repo.app, habitId)
+                    TaskScheduler.dismissHabitCatchup(repo.app, habitId)
                 }
                 BRIEFING -> MorningBriefingScheduler.onAlarm(repo.app, db,
                     intent.getIntExtra(MorningBriefingScheduler.EXTRA_SLOT, 0),
