@@ -13,6 +13,7 @@ import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -276,12 +277,14 @@ class MainActivity : SahlActivity() {
         quickDateChip = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         quickBar.addView(quickDateChip, SahlUi.lp())
 
-        val inputRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        quickInput = SahlUi.field(this, getString(R.string.quick_add_hint), p).apply {
+        val inputRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
+        quickInput = SahlUi.wrappingField(this, getString(R.string.quick_add_hint), p, maxLines = 4).apply {
             imeOptions = EditorInfo.IME_ACTION_DONE
             if (savedInstanceState != null) setText(savedInstanceState.getString(K_QUICK_TEXT, ""))
-            setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_DONE) { submitQuickAdd(); true } else false
+            setOnEditorActionListener { _, actionId, event ->
+                val isDone = actionId == EditorInfo.IME_ACTION_DONE ||
+                    (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+                if (isDone) { submitQuickAdd(); true } else false
             }
         }
         watchQuickTitle(quickInput) { text ->
@@ -814,7 +817,7 @@ class MainActivity : SahlActivity() {
 
     private fun showCalendarQuickAdd(epochDay: Long) {
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val field = SahlUi.field(this, getString(R.string.quick_add_hint), p).apply {
+        val field = SahlUi.wrappingField(this, getString(R.string.quick_add_hint), p, maxLines = 4).apply {
             imeOptions = EditorInfo.IME_ACTION_DONE
         }
         content.addView(field, SahlUi.lp(bottom = dp(8)))
@@ -843,8 +846,10 @@ class MainActivity : SahlActivity() {
             if (submit()) sheet.dismiss() else field.requestFocus()
         }, SahlUi.lp(top = dp(4)))
         SahlUi.applyFont(content)
-        field.setOnEditorActionListener { _, action, _ ->
-            if (action == EditorInfo.IME_ACTION_DONE) {
+        field.setOnEditorActionListener { _, action, event ->
+            val isDone = action == EditorInfo.IME_ACTION_DONE ||
+                (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+            if (isDone) {
                 if (submit()) sheet.dismiss()
                 true
             } else false
@@ -854,7 +859,7 @@ class MainActivity : SahlActivity() {
     private fun showMatrixQuickAdd(quadrant: MatrixQuadrant) {
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val parsedDate = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val field = SahlUi.field(this, getString(R.string.quick_add_hint), p).apply {
+        val field = SahlUi.wrappingField(this, getString(R.string.quick_add_hint), p, maxLines = 4).apply {
             imeOptions = EditorInfo.IME_ACTION_DONE
         }
         content.addView(field, SahlUi.lp(bottom = dp(8)))
@@ -891,8 +896,10 @@ class MainActivity : SahlActivity() {
             if (submit()) sheet.dismiss() else field.requestFocus()
         }, SahlUi.lp(top = dp(4)))
         SahlUi.applyFont(content)
-        field.setOnEditorActionListener { _, action, _ ->
-            if (action == EditorInfo.IME_ACTION_DONE) {
+        field.setOnEditorActionListener { _, action, event ->
+            val isDone = action == EditorInfo.IME_ACTION_DONE ||
+                (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+            if (isDone) {
                 if (submit()) sheet.dismiss()
                 true
             } else false

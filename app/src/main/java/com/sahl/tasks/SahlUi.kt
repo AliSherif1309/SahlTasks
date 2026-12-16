@@ -276,6 +276,14 @@ object SahlUi {
         if (!multiline) isSingleLine = true
     }
 
+    /** Wrapping single-action text input: wraps long text across lines while keeping IME action keys (e.g. Done). */
+    fun wrappingField(ctx: Context, hint: String, p: Palette, maxLines: Int = 4) =
+        field(ctx, hint, p, multiline = false).apply {
+            isSingleLine = false
+            setHorizontallyScrolling(false)
+            this.maxLines = maxLines
+        }
+
     fun card(ctx: Context, p: Palette, padDp: Int = 14) = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         background = shape(p.surface, dp(ctx, 18), dp(ctx, 1), p.ring)
