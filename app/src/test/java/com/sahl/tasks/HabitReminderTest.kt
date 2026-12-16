@@ -61,4 +61,49 @@ class HabitReminderTest {
         assertNotEquals(TaskScheduler.taskUri("same"), TaskScheduler.habitUri("same"))
         assertNotEquals(0, TaskScheduler.HABIT_REQUEST_CODE)
     }
+
+    @Test fun catchupAlarmSchedulesSingleNextDayReminderAndCancelsOnDoneOrPartial() {
+        val createdAt = time(monday, 8)
+        val habit = Habit("h", "Gym", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,3,5",
+            goalType = HabitGoal.COUNT, targetCount = 3, reminderTimeMin = 600, createdAt = createdAt)
+        val tuesday = monday.plusDays(1)
+
+        // On scheduled Monday (incomplete), arms single follow-up for Tuesday at 10:00.
+        assertEquals(
+            TaskScheduler.HabitCatchupAlarm(monday, time(tuesday, 10)),
+            TaskScheduler.nextHabitCatchupAlarm(habit, emptyList(), time(monday, 9), zone, emptyList()),
+        )
+        // Marking Monday PARTIAL or DONE cancels the catch-up alarm.
+        assertEquals(null, TaskScheduler.nextHabitCatchupAlarm(
+            habit, listOf(HabitLog("h", monday.toEpochDay(), 1)), time(monday, 9), zone, emptyList()))
+        assertEquals(null, TaskScheduler.nextHabitCatchupAlarm(
+            habit, listOf(HabitLog("h", monday.toEpochDay(), 3)), time(monday, 9), zone, emptyList()))
+
+        // On Tuesday morning before 10:00 (Monday still missed), catch-up stays armed for Tuesday 10:00.
+        assertEquals(
+            TaskScheduler.HabitCatchupAlarm(monday, time(tuesday, 10)),
+            TaskScheduler.nextHabitCatchupAlarm(habit, emptyList(), time(tuesday, 8), zone, emptyList()),
+        )
+        // Once Tuesday 10:00 passes, no second catch-up alarm is scheduled.
+        assertEquals(null, TaskScheduler.nextHabitCatchupAlarm(habit, emptyList(), time(tuesday, 11), zone, emptyList()))
+        // Logging PARTIAL or DONE for Monday or Tuesday cancels Tuesday's catch-up.
+        assertEquals(null, TaskScheduler.nextHabitCatchupAlarm(
+            habit, listOf(HabitLog("h", monday.toEpochDay(), 1)), time(tuesday, 8), zone, emptyList()))
+        assertEquals(null, TaskScheduler.nextHabitCatchupAlarm(
+            habit, listOf(HabitLog("h", tuesday.toEpochDay(), 1)), time(tuesday, 8), zone, emptyList()))
+    }
+
+    @Test fun catchupAlarmRespectsStartDateAndIgnoresDailyOrReminderlessHabits() {
+        val tuesday = monday.plusDays(1)
+        val createdOnTuesday = Habit("h", "Gym", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,3,5",
+            reminderTimeMin = 600, createdAt = time(tuesday, 7))
+        assertEquals(null, TaskScheduler.nextHabitCatchupAlarm(createdOnTuesday, emptyList(), time(tuesday, 8), zone, emptyList()))
+
+        val daily = Habit("h", "Read", frequencyType = HabitFrequency.DAILY, reminderTimeMin = 600, createdAt = time(monday, 8))
+        val weekly = Habit("h", "Read", frequencyType = HabitFrequency.WEEKLY_TARGET, weeklyTarget = 3, reminderTimeMin = 600, createdAt = time(monday, 8))
+        val noReminder = Habit("h", "Gym", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,3,5", createdAt = time(monday, 8))
+        assertEquals(null, TaskScheduler.nextHabitCatchupAlarm(daily, emptyList(), time(tuesday, 8), zone, emptyList()))
+        assertEquals(null, TaskScheduler.nextHabitCatchupAlarm(weekly, emptyList(), time(tuesday, 8), zone, emptyList()))
+        assertEquals(null, TaskScheduler.nextHabitCatchupAlarm(noReminder, emptyList(), time(tuesday, 8), zone, emptyList()))
+    }
 }

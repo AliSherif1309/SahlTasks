@@ -166,4 +166,56 @@ class HabitEngineTest {
         for (d in 1..19) assertFalse("Day $d before local start date must remain plain", days[d]!!.scheduledIndicator)
         for (d in 20..31) assertTrue("Day $d on/after local start date should be scheduled", days[d]!!.scheduledIndicator)
     }
+    @Test fun recentMissedOccurrenceDetectsNonDailyWithinThreeDays() {
+        val zone = ZoneId.of("UTC")
+        // 2026-12-07 is Monday (1); 2026-12-10 is Thursday (4).
+        val createdAt = ZonedDateTime.of(2026, 12, 7, 8, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val monThu = Habit("h", "Gym", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,4", createdAt = createdAt)
+
+        assertEquals(HabitMissedCatchup(LocalDate.of(2026, 12, 7), 1),
+            HabitEngine.recentMissedOccurrence(monThu, emptyList(), LocalDate.of(2026, 12, 8), zone))
+        assertEquals(HabitMissedCatchup(LocalDate.of(2026, 12, 7), 2),
+            HabitEngine.recentMissedOccurrence(monThu, emptyList(), LocalDate.of(2026, 12, 9), zone))
+        assertEquals(HabitMissedCatchup(LocalDate.of(2026, 12, 7), 3),
+            HabitEngine.recentMissedOccurrence(monThu, emptyList(), LocalDate.of(2026, 12, 10), zone))
+
+        val monOnly = monThu.copy(weekdaysCsv = "1")
+        assertNull("Occurrences older than 3 days must not surface",
+            HabitEngine.recentMissedOccurrence(monOnly, emptyList(), LocalDate.of(2026, 12, 11), zone))
+    }
+    @Test fun recentMissedOccurrenceRespectsStartDateAndTimezone() {
+        val zone = ZoneId.of("Asia/Qatar") // UTC+3
+        // Created Tuesday 2026-12-08 01:00 local (2026-12-07 22:00 UTC); Monday 2026-12-07 is before local startDate.
+        val createdAt = ZonedDateTime.of(2026, 12, 8, 1, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val h = Habit("h", "Gym", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,3,5", createdAt = createdAt)
+
+        assertNull("Must never count scheduled days before local startDate",
+            HabitEngine.recentMissedOccurrence(h, emptyList(), LocalDate.of(2026, 12, 8), zone))
+    }
+    @Test fun recentMissedOccurrenceExcludesDailyPartialDoneAndCompletedToday() {
+        val zone = ZoneId.of("UTC")
+        val createdAt = ZonedDateTime.of(2026, 12, 7, 8, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val tuesday = LocalDate.of(2026, 12, 8)
+        val wednesday = LocalDate.of(2026, 12, 9)
+
+        val daily = Habit("h", "Read", frequencyType = HabitFrequency.DAILY, createdAt = createdAt)
+        val weekly = Habit("h", "Read", frequencyType = HabitFrequency.WEEKLY_TARGET, weeklyTarget = 3, createdAt = createdAt)
+        val allSeven = Habit("h", "Read", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,2,3,4,5,6,7", createdAt = createdAt)
+        assertNull(HabitEngine.recentMissedOccurrence(daily, emptyList(), tuesday, zone))
+        assertNull(HabitEngine.recentMissedOccurrence(weekly, emptyList(), tuesday, zone))
+        assertNull(HabitEngine.recentMissedOccurrence(allSeven, emptyList(), tuesday, zone))
+
+        val countHabit = Habit("h", "Pages", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,4",
+            goalType = HabitGoal.COUNT, targetCount = 3, createdAt = createdAt)
+        assertNull("PARTIAL on missed day should not be treated as MISSED",
+            HabitEngine.recentMissedOccurrence(countHabit, listOf(log("2026-12-07", 1)), tuesday, zone))
+        assertNull("DONE on missed day should clear badge",
+            HabitEngine.recentMissedOccurrence(countHabit, listOf(log("2026-12-07", 3)), tuesday, zone))
+        assertNull("Completed today should clear badge",
+            HabitEngine.recentMissedOccurrence(countHabit, listOf(log("2026-12-08", 3)), tuesday, zone))
+        assertNull("Completed on an intermediate day should clear badge",
+            HabitEngine.recentMissedOccurrence(countHabit, listOf(log("2026-12-08", 3)), wednesday, zone))
+        assertNull("Archived habit should not surface catch-up",
+            HabitEngine.recentMissedOccurrence(countHabit.copy(isArchived = true), emptyList(), tuesday, zone))
+    }
 }

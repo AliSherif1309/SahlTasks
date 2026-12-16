@@ -54,6 +54,45 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
         addView(SahlUi.icon(activity, R.drawable.ic_habit_streak, p.gold, 24))
         addView(label(activity.getString(R.string.habit_streak, count), 12f, true))
     }
+    private fun missedLabel(daysAgo: Int): String = when (daysAgo) {
+        1 -> text(R.string.habit_missed_yesterday)
+        2 -> text(R.string.habit_missed_two_days)
+        else -> activity.getString(R.string.habit_missed_days_ago, daysAgo)
+    }
+    private fun missedBadge(h: Habit, missed: HabitMissedCatchup, today: LocalDate, target: Int, logs: List<HabitLog>): LinearLayout {
+        val badgeText = missedLabel(missed.daysAgo)
+        return LinearLayout(activity).apply {
+            tag = "habit_missed_badge"
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = SahlUi.ripple(SahlUi.shape(p.goldSoft, dp(12), dp(1), p.gold), p.gold, dp(12))
+            isClickable = true
+            isFocusable = true
+            contentDescription = activity.getString(R.string.habit_catchup_action_desc, badgeText)
+            addView(SahlUi.icon(activity, R.drawable.ic_time, p.gold, 16), LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(6) })
+            addView(label(badgeText, 12f, true, p.ink))
+            addView(label(text(R.string.habit_catchup_action), 12f, true, p.gold), LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
+            setOnClickListener { showCatchupSheet(h, missed, today, target, logs) }
+        }
+    }
+    private fun showCatchupSheet(h: Habit, missed: HabitMissedCatchup, today: LocalDate, target: Int, logs: List<HabitLog>) {
+        val missedOptionLabel = if (missed.daysAgo == 1) {
+            text(R.string.habit_catchup_log_yesterday)
+        } else {
+            activity.getString(R.string.habit_catchup_log_date, dateText(missed.missedDate, "EEE, d MMM"))
+        }
+        fun logComplete(date: LocalDate) {
+            val day = date.toEpochDay()
+            val existing = logs.firstOrNull { it.habitId == h.id && it.epochDay == day }
+            val next = if (h.goalType == HabitGoal.CHECK) 1 else maxOf(existing?.value ?: 0, target)
+            SahlSound.playComplete(activity)
+            repo.setHabitLog(h.id, day, next, existing?.note.orEmpty()) { onMutated(); reload() }
+        }
+        SahlUi.optionsSheet(activity, h.name, listOf(
+            SahlUi.Option(missedOptionLabel, R.drawable.ic_check, tint = p.gold) { logComplete(missed.missedDate) },
+            SahlUi.Option(text(R.string.habit_catchup_log_today), R.drawable.ic_today, tint = p.green) { logComplete(today) },
+        ))
+    }
     fun reload() {
         val request = ++generation
         val archived = showArchived
@@ -150,6 +189,11 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
                 val frequency = text(when (h.frequencyType) { HabitFrequency.DAILY -> R.string.habit_daily; HabitFrequency.WEEKDAYS -> R.string.hd_custom_weekdays; else -> R.string.hd_weekly })
                 info.addView(label(frequency + " / " + activity.getString(R.string.habit_progress, value, target), 12f, color = p.muted))
                 info.addView(streak(HabitEngine.stats(h, logs, today).currentStreak), LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+                if (!archived) {
+                    HabitEngine.recentMissedOccurrence(h, logs, today)?.let { missed ->
+                        info.addView(missedBadge(h, missed, today, target, logs), LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+                    }
+                }
                 row.addView(info, LayoutParams(0, WRAP_CONTENT, 1f))
                 if (!archived && h.goalType == HabitGoal.CHECK) {
                     row.addView(SahlUi.iconButton(activity, R.drawable.ic_check, text(if (value >= target) R.string.habit_reset else R.string.habit_done), p,

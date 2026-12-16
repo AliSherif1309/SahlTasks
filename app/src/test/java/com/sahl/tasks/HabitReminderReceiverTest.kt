@@ -116,4 +116,58 @@ class HabitReminderReceiverTest {
             assertNull(manager.activeNotifications.firstOrNull { it.tag == "habit:$id" })
         }
     }
+
+    @Test fun missedNonDailyHabitCatchupAlarmCancelsOnPartialAndLogsMissedDateOnDone() {
+        val app = RuntimeEnvironment.getApplication()
+        val repo = TaskRepo.get(app)
+        val alarmManager = shadowOf(app.getSystemService(AlarmManager::class.java))
+        val notifManager = app.getSystemService(NotificationManager::class.java)
+        val zone = java.time.ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val yesterday = today.minusDays(1)
+        val morning = today.atTime(8, 0).atZone(zone).toInstant().toEpochMilli()
+        val id = "catchup-non-daily-habit"
+        val habit = Habit(
+            id = id,
+            name = "Strength",
+            frequencyType = HabitFrequency.WEEKDAYS,
+            weekdaysCsv = yesterday.dayOfWeek.value.toString(),
+            goalType = HabitGoal.COUNT,
+            targetCount = 3,
+            reminderTimeMin = 22 * 60,
+            createdAt = yesterday.atTime(7, 0).atZone(zone).toInstant().toEpochMilli(),
+        )
+        fun catchupAlarmCount() = alarmManager.scheduledAlarms.count {
+            shadowOf(it.operation).savedIntent?.action == TaskReminderReceiver.HABIT_CATCHUP_REMINDER &&
+                shadowOf(it.operation).savedIntent?.data?.lastPathSegment == id
+        }
+
+        repo.db.upsert(habit)
+        TaskScheduler.refresh(app, repo.db, updateWidgets = false, now = morning)
+        assertEquals(1, catchupAlarmCount())
+
+        // Marking yesterday PARTIAL automatically cancels the catch-up alarm.
+        repo.db.upsert(HabitLog(id, yesterday.toEpochDay(), 1, "", morning + 1))
+        TaskScheduler.refresh(app, repo.db, updateWidgets = false, now = morning + 2)
+        assertEquals(0, catchupAlarmCount())
+
+        // Reset yesterday to MISSED and post catch-up notification.
+        repo.db.upsert(HabitLog(id, yesterday.toEpochDay(), 0, "", morning + 3))
+        assertTrue(TaskScheduler.postHabitCatchup(app, repo.db, id, now = morning + 4, zone = zone))
+        assertNotNull(notifManager.activeNotifications.firstOrNull { it.tag == TaskScheduler.HABIT_CATCHUP_TAG_PREFIX + id })
+
+        // Trigger HABIT_DONE for yesterday's missed date and verify log + dismissal.
+        val doneIntent = Intent(app, TaskReminderReceiver::class.java)
+            .setAction(TaskReminderReceiver.HABIT_DONE)
+            .setData(TaskScheduler.habitUri(id).buildUpon().appendQueryParameter("day", yesterday.toEpochDay().toString()).build())
+            .putExtra(TaskReminderReceiver.EXTRA_EPOCH_DAY, yesterday.toEpochDay())
+        TaskReminderReceiver().onReceive(app, doneIntent)
+        val barrier = CountDownLatch(1)
+        repo.io({ barrier.countDown() })
+        assertTrue(barrier.await(10, TimeUnit.SECONDS))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(3, repo.db.habitLogs(id, yesterday.toEpochDay(), yesterday.toEpochDay()).single().value)
+        assertNull(notifManager.activeNotifications.firstOrNull { it.tag == TaskScheduler.HABIT_CATCHUP_TAG_PREFIX + id })
+    }
 }
