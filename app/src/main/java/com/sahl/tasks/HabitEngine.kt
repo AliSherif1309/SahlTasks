@@ -1,8 +1,10 @@
 package com.sahl.tasks
 
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 
 enum class HabitDayStatus { DONE, PARTIAL, MISSED, NOT_SCHEDULED, FUTURE }
@@ -12,6 +14,9 @@ data class HabitStats(val currentStreak: Int, val bestStreak: Int, val totalComp
 
 /** Weekdays use ISO day numbers (Monday = 1). Weeks run Monday through Sunday. */
 object HabitEngine {
+    internal fun startDate(h: Habit, zone: ZoneId = ZoneId.systemDefault()): LocalDate? =
+        if (h.createdAt > 0L) Instant.ofEpochMilli(h.createdAt).atZone(zone).toLocalDate() else null
+
     internal fun scheduled(h: Habit, date: LocalDate): Boolean = when (h.frequencyType) {
         HabitFrequency.DAILY, HabitFrequency.WEEKLY_TARGET -> true
         HabitFrequency.WEEKDAYS -> date.dayOfWeek.value in h.weekdaysCsv.split(',').mapNotNull { it.trim().toIntOrNull() }
@@ -19,14 +24,23 @@ object HabitEngine {
     private fun done(h: Habit, value: Int) = value >= if (h.goalType == HabitGoal.CHECK) 1 else h.targetCount.coerceAtLeast(1)
     private fun week(date: LocalDate): LocalDate = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     private fun values(logs: List<HabitLog>, id: String): Map<Long, Int> = logs.filter { it.habitId == id && it.deletedAt == 0L }.associate { it.epochDay to it.value }
-    private fun status(h: Habit, date: LocalDate, today: LocalDate, values: Map<Long, Int>): HabitDayStatus {
+    private fun status(h: Habit, date: LocalDate, today: LocalDate, values: Map<Long, Int>, start: LocalDate?): HabitDayStatus {
         if (date > today) return HabitDayStatus.FUTURE
         if (!scheduled(h, date)) return HabitDayStatus.NOT_SCHEDULED
         val value = values[date.toEpochDay()] ?: 0
+        if (start != null && date < start) {
+            return when {
+                done(h, value) -> HabitDayStatus.DONE
+                value > 0 -> HabitDayStatus.PARTIAL
+                else -> HabitDayStatus.NOT_SCHEDULED
+            }
+        }
         return when { done(h, value) -> HabitDayStatus.DONE; value > 0 -> HabitDayStatus.PARTIAL; else -> HabitDayStatus.MISSED }
     }
-    internal fun remainsToday(h: Habit, logs: List<HabitLog>, today: LocalDate): Boolean {
+    internal fun remainsToday(h: Habit, logs: List<HabitLog>, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Boolean {
         if (h.isArchived || h.deletedAt != 0L || !scheduled(h, today)) return false
+        val start = startDate(h, zone)
+        if (start != null && today < start) return false
         val day = today.toEpochDay()
         val logged = values(logs, h.id)
         if (done(h, logged[day] ?: 0)) return false
@@ -35,19 +49,22 @@ object HabitEngine {
         return completed < h.weeklyTarget.coerceAtLeast(1)
     }
 
-    fun calendar(h: Habit, logs: List<HabitLog>, year: Int, month: Int, today: LocalDate): List<List<HabitCalendarDay?>> {
+    fun calendar(h: Habit, logs: List<HabitLog>, year: Int, month: Int, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<List<HabitCalendarDay?>> {
         val ym = YearMonth.of(year, month); val first = ym.atDay(1); val v = values(logs, h.id)
+        val start = startDate(h, zone)
         val cells = MutableList<HabitCalendarDay?>(first.dayOfWeek.value - 1) { null }
-        for (d in 1..ym.lengthOfMonth()) { val date = ym.atDay(d); cells.add(HabitCalendarDay(date, status(h, date, today, v))) }
+        for (d in 1..ym.lengthOfMonth()) { val date = ym.atDay(d); cells.add(HabitCalendarDay(date, status(h, date, today, v, start))) }
         while (cells.size % 7 != 0) cells.add(null)
         return cells.chunked(7)
     }
-    fun stats(h: Habit, logs: List<HabitLog>, today: LocalDate): HabitStats {
+    fun stats(h: Habit, logs: List<HabitLog>, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): HabitStats {
         val v = values(logs, h.id); val todayDay = today.toEpochDay()
+        val startDay = startDate(h, zone)?.toEpochDay()
         val completed = v.filter { (day, value) -> day <= todayDay && done(h, value) && scheduled(h, LocalDate.ofEpochDay(day)) }.keys
         val weekStart = week(today).toEpochDay()
         val weekProgress = completed.count { it in weekStart..todayDay }
-        val last30 = (todayDay - 29..todayDay).filter { scheduled(h, LocalDate.ofEpochDay(it)) }
+        val rateStart = maxOf(todayDay - 29, startDay ?: Long.MIN_VALUE)
+        val last30 = if (rateStart > todayDay) emptyList() else (rateStart..todayDay).filter { scheduled(h, LocalDate.ofEpochDay(it)) }
         val rate = if (last30.isEmpty()) 0.0 else last30.count { it in completed }.toDouble() / last30.size
         if (completed.isEmpty() || (h.frequencyType == HabitFrequency.WEEKDAYS && (1..7).none { it in h.weekdaysCsv.split(',').mapNotNull { d -> d.trim().toIntOrNull() } })) return HabitStats(0, 0, 0, rate, weekProgress)
         if (h.frequencyType == HabitFrequency.WEEKLY_TARGET) {
