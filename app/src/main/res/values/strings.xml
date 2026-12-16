@@ -268,6 +268,12 @@
     <string name="habit_momentum">%1$d / %2$d completed</string>
     <string name="habit_today_title">Today\'s Habits</string>
     <string name="habit_archived_title">Archived Habits</string>
+    <string name="habit_not_scheduled_today">Not scheduled today</string>
+    <string name="habit_not_scheduled_day">Not scheduled for this day</string>
+    <string name="habit_badge_not_scheduled">Not scheduled</string>
+    <string name="habit_badge_catchup">Catch-up</string>
+    <string name="habit_none_scheduled_today">No habits scheduled for today.</string>
+    <string name="habit_none_scheduled_day">No habits scheduled for this day.</string>
     <string name="habit_empty_title">Build lasting routines</string>
     <string name="habit_empty_sub">Small steps today. Lasting progress tomorrow.</string>
     <string name="habit_first">Create first habit</string>

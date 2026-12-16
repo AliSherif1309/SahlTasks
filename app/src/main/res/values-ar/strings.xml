@@ -268,6 +268,12 @@
     <string name="habit_momentum">المكتمل: %1$d من %2$d</string>
     <string name="habit_today_title">عادات اليوم</string>
     <string name="habit_archived_title">العادات المؤرشفة</string>
+    <string name="habit_not_scheduled_today">غير مجدولة اليوم</string>
+    <string name="habit_not_scheduled_day">غير مجدولة لهذا اليوم</string>
+    <string name="habit_badge_not_scheduled">غير مجدولة</string>
+    <string name="habit_badge_catchup">تعويض</string>
+    <string name="habit_none_scheduled_today">لا توجد عادات مجدولة لليوم.</string>
+    <string name="habit_none_scheduled_day">لا توجد عادات مجدولة لهذا اليوم.</string>
     <string name="habit_empty_title">ابنِ عادات تدوم</string>
     <string name="habit_empty_sub">خطوات صغيرة اليوم، وتقدم مستمر غدًا.</string>
     <string name="habit_first">أنشئ عادتك الأولى</string>
