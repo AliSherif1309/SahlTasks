@@ -563,7 +563,7 @@ class TaskRepo private constructor(val app: Context) {
         }
     }
 
-    fun saveHabit(h: Habit, done: () -> Unit = {}) { val s = stamp(); write({ db -> db.upsert(h.copy(updatedAt = s)) }, done) }
+    fun saveHabit(h: Habit, done: () -> Unit = {}) { val s = stamp(); write({ db -> db.upsert(h.copy(createdAt = if (h.createdAt > 0L) h.createdAt else s, updatedAt = s)) }, done) }
     fun archiveHabit(id: String, archived: Boolean, done: () -> Unit = {}) { val s = stamp(); write({ db ->
         db.habits().firstOrNull { it.id == id }?.let { db.upsert(it.copy(isArchived = archived, updatedAt = s)) }
     }, done) }
