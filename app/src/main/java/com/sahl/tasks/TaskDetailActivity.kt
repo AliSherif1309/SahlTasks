@@ -97,9 +97,10 @@ class TaskDetailActivity : SahlActivity() {
 
         // Core card: title + notes
         val mainCard = SahlUi.card(this, p)
-        titleField = SahlUi.field(this, getString(R.string.task_title_hint), p).apply {
+        titleField = SahlUi.wrappingField(this, getString(R.string.task_title_hint), p, maxLines = 6).apply {
             textSize = 18f
             setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.TOP or Gravity.START
             background = null
             setPadding(dp(4), dp(4), dp(4), dp(8))
             addTextChangedListener(dirtyWatcher)
