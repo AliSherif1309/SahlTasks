@@ -48,9 +48,9 @@ class MultilineTaskInputTest {
             assertEquals(0, editorInfo.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION)
 
             val longTitle = if (lang == "ar") {
-                "مراجعة تفاصيل خطة العمل الأسبوعية وتنسيق المهام المشتركة مع الفريق قبل نهاية اليوم"
+                "مراجعة تفاصيل خطة العمل الأسبوعية وتنسيق المهام المشتركة مع الفريق بشكل كامل"
             } else {
-                "Review the weekly project plan and coordinate shared deliverables with the team before end of day"
+                "Review the weekly project plan and coordinate shared deliverables with the team cleanly"
             }
             quickInput.setText(longTitle)
             quickInput.onEditorAction(EditorInfo.IME_ACTION_DONE)
