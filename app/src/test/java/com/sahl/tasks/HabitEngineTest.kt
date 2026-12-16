@@ -119,4 +119,51 @@ class HabitEngineTest {
         assertEquals(1, stats.bestStreak)
         assertEquals(2, stats.totalCompletions)
     }
+    @Test fun scheduledIndicatorMarksFutureScheduledDaysAndExcludesPreStartAndLoggedDays() {
+        val zone = ZoneId.of("Asia/Qatar")
+        val createdAt = ZonedDateTime.of(2026, 12, 16, 10, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val h = Habit("h", "Water", goalType = HabitGoal.COUNT, targetCount = 3, createdAt = createdAt)
+        val evalToday = LocalDate.of(2026, 12, 19)
+        val logs = listOf(log("2026-12-16", 3), log("2026-12-17", 1), log("2026-12-19", 3))
+
+        val days = HabitEngine.calendar(h, logs, 2026, 12, evalToday, zone)
+            .flatten().filterNotNull().associateBy { it.date.dayOfMonth }
+        for (d in 1..15) assertFalse("Pre-start day $d must stay plain", days[d]!!.scheduledIndicator)
+        for (d in 16..19) assertFalse("Done/Partial/Missed day $d must not show scheduled indicator", days[d]!!.scheduledIndicator)
+        for (d in 20..31) {
+            assertEquals(HabitDayStatus.FUTURE, days[d]?.status)
+            assertTrue("Future scheduled day $d should show scheduled indicator", days[d]!!.scheduledIndicator)
+        }
+    }
+    @Test fun scheduledIndicatorRespectsWeekdaysScheduleAndPreStartDays() {
+        val zone = ZoneId.of("UTC")
+        // 2026-12-16 is Wednesday (3). Schedule: Mon(1), Wed(3), Fri(5).
+        val createdAt = ZonedDateTime.of(2026, 12, 16, 8, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val h = Habit("h", "Gym", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,3,5", createdAt = createdAt)
+        val evalToday = LocalDate.of(2026, 12, 16)
+
+        val days = HabitEngine.calendar(h, emptyList(), 2026, 12, evalToday, zone)
+            .flatten().filterNotNull().associateBy { it.date.dayOfMonth }
+        for (d in 1..15) assertFalse("Pre-start day $d must not be scheduled", days[d]!!.scheduledIndicator)
+        assertEquals(HabitDayStatus.MISSED, days[16]?.status)
+        assertFalse(days[16]!!.scheduledIndicator)
+
+        val scheduledFutureDays = setOf(18, 21, 23, 25, 28, 30)
+        for (d in 17..31) {
+            assertEquals(HabitDayStatus.FUTURE, days[d]?.status)
+            assertEquals("Day $d scheduledIndicator mismatch", d in scheduledFutureDays, days[d]!!.scheduledIndicator)
+        }
+    }
+    @Test fun scheduledIndicatorRespectsFutureStartDateAndLocalTimezone() {
+        val zone = ZoneId.of("Asia/Qatar") // UTC+3
+        // 2026-12-20 01:15 local is 2026-12-19 22:15 UTC; local start date is 2026-12-20.
+        val createdAt = ZonedDateTime.of(2026, 12, 20, 1, 15, 0, 0, zone).toInstant().toEpochMilli()
+        val h = Habit("h", "Read", frequencyType = HabitFrequency.WEEKLY_TARGET, weeklyTarget = 3, createdAt = createdAt)
+        val evalToday = LocalDate.of(2026, 12, 16)
+
+        val days = HabitEngine.calendar(h, emptyList(), 2026, 12, evalToday, zone)
+            .flatten().filterNotNull().associateBy { it.date.dayOfMonth }
+        for (d in 1..19) assertFalse("Day $d before local start date must remain plain", days[d]!!.scheduledIndicator)
+        for (d in 20..31) assertTrue("Day $d on/after local start date should be scheduled", days[d]!!.scheduledIndicator)
+    }
 }

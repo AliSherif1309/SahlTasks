@@ -8,7 +8,7 @@ import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 
 enum class HabitDayStatus { DONE, PARTIAL, MISSED, NOT_SCHEDULED, FUTURE }
-data class HabitCalendarDay(val date: LocalDate, val status: HabitDayStatus)
+data class HabitCalendarDay(val date: LocalDate, val status: HabitDayStatus, val scheduledIndicator: Boolean = false)
 data class HabitStats(val currentStreak: Int, val bestStreak: Int, val totalCompletions: Int,
     val completionRate30d: Double, val currentWeekProgress: Int)
 
@@ -20,6 +20,11 @@ object HabitEngine {
     internal fun scheduled(h: Habit, date: LocalDate): Boolean = when (h.frequencyType) {
         HabitFrequency.DAILY, HabitFrequency.WEEKLY_TARGET -> true
         HabitFrequency.WEEKDAYS -> date.dayOfWeek.value in h.weekdaysCsv.split(',').mapNotNull { it.trim().toIntOrNull() }
+    }
+    internal fun isScheduledIndicator(h: Habit, date: LocalDate, status: HabitDayStatus, start: LocalDate?): Boolean {
+        if (status == HabitDayStatus.DONE || status == HabitDayStatus.PARTIAL || status == HabitDayStatus.MISSED) return false
+        if (start != null && date < start) return false
+        return scheduled(h, date)
     }
     private fun done(h: Habit, value: Int) = value >= if (h.goalType == HabitGoal.CHECK) 1 else h.targetCount.coerceAtLeast(1)
     private fun week(date: LocalDate): LocalDate = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
@@ -53,7 +58,11 @@ object HabitEngine {
         val ym = YearMonth.of(year, month); val first = ym.atDay(1); val v = values(logs, h.id)
         val start = startDate(h, zone)
         val cells = MutableList<HabitCalendarDay?>(first.dayOfWeek.value - 1) { null }
-        for (d in 1..ym.lengthOfMonth()) { val date = ym.atDay(d); cells.add(HabitCalendarDay(date, status(h, date, today, v, start))) }
+        for (d in 1..ym.lengthOfMonth()) {
+            val date = ym.atDay(d)
+            val dayStatus = status(h, date, today, v, start)
+            cells.add(HabitCalendarDay(date, dayStatus, isScheduledIndicator(h, date, dayStatus, start)))
+        }
         while (cells.size % 7 != 0) cells.add(null)
         return cells.chunked(7)
     }

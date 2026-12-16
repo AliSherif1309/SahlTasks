@@ -248,6 +248,7 @@
     <string name="hd_done">Done</string>
     <string name="hd_partial">Partial</string>
     <string name="hd_missed">Missed</string>
+    <string name="hd_scheduled">Scheduled</string>
     <string name="hd_not_scheduled">Not scheduled</string>
     <string name="hd_future">Future</string>
     <string name="hd_count">Count for this day</string>

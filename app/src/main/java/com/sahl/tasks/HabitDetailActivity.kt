@@ -217,7 +217,7 @@ class HabitDetailActivity : SahlActivity() {
                     week.forEach { cell ->
                         val tile = cell?.let { day ->
                             val highlight = day.date == today
-                            val (fill, border) = dayColors(day.status)
+                            val (fill, border) = dayColors(day.status, day.scheduledIndicator)
                             SahlUi.label(this@HabitDetailActivity, habitNumber(day.date.dayOfMonth), p, 15f,
                                 bold = highlight || day.status == HabitDayStatus.DONE,
                                 color = if (border == Color.TRANSPARENT && !highlight) p.muted else p.ink).apply {
@@ -229,8 +229,9 @@ class HabitDetailActivity : SahlActivity() {
                                 background = if (highlight) android.graphics.drawable.LayerDrawable(arrayOf(
                                     SahlUi.shape(p.surface, dp(12), dp(1), p.ink), tileBackground
                                 )).apply { setLayerInset(1, dp(3), dp(3), dp(3), dp(3)) } else tileBackground
+                                val labelRes = if (day.scheduledIndicator) R.string.hd_scheduled else statusLabel(day.status)
                                 contentDescription = getString(R.string.hd_day_status,
-                                    Fmt.date(this@HabitDetailActivity, day.date.toEpochDay()), getString(statusLabel(day.status)))
+                                    Fmt.date(this@HabitDetailActivity, day.date.toEpochDay()), getString(labelRes))
                                 if (day.date <= today) {
                                     isFocusable = true
                                     setOnClickListener { checkIn(h, logs, day.date) }
@@ -275,19 +276,25 @@ class HabitDetailActivity : SahlActivity() {
             gravity = Gravity.CENTER
             listOf(HabitDayStatus.DONE, HabitDayStatus.PARTIAL, HabitDayStatus.MISSED).forEachIndexed { index, status ->
                 addView(View(this@HabitDetailActivity).apply { background = SahlUi.oval(dayColors(status).second) },
-                    SahlUi.lp(dp(8), dp(8), start = if (index == 0) 0 else dp(10), end = dp(4)))
+                    SahlUi.lp(dp(8), dp(8), start = if (index == 0) 0 else dp(8), end = dp(4)))
                 addView(SahlUi.label(this@HabitDetailActivity, getString(statusLabel(status)), p, 11f, color = p.muted))
             }
+            addView(View(this@HabitDetailActivity).apply {
+                background = SahlUi.oval(Color.TRANSPARENT, dp(1), tint(HABIT_EMERALD, 165))
+            }, SahlUi.lp(dp(8), dp(8), start = dp(8), end = dp(4)))
+            addView(SahlUi.label(this@HabitDetailActivity, getString(R.string.hd_scheduled), p, 11f, color = p.muted))
         }, SahlUi.lp(top = dp(10), bottom = dp(4)))
         render()
         return card
     }
 
-    private fun dayColors(status: HabitDayStatus): Pair<Int, Int> = when (status) {
+    private fun dayColors(status: HabitDayStatus, scheduledIndicator: Boolean = false): Pair<Int, Int> = when (status) {
         HabitDayStatus.DONE -> tint(HABIT_EMERALD, 56) to HABIT_EMERALD
         HabitDayStatus.PARTIAL -> tint(HABIT_GOLD, 51) to HABIT_GOLD
         HabitDayStatus.MISSED -> tint(p.red, 36) to tint(p.red, 155)
-        HabitDayStatus.FUTURE, HabitDayStatus.NOT_SCHEDULED -> p.surfaceAlt to Color.TRANSPARENT
+        HabitDayStatus.FUTURE, HabitDayStatus.NOT_SCHEDULED ->
+            if (scheduledIndicator) p.surfaceAlt to tint(HABIT_EMERALD, 128)
+            else p.surfaceAlt to Color.TRANSPARENT
     }
 
     private fun statusLabel(status: HabitDayStatus) = when (status) {

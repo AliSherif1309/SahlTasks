@@ -248,6 +248,7 @@
     <string name="hd_done">مكتمل</string>
     <string name="hd_partial">جزئي</string>
     <string name="hd_missed">لم يُنجز</string>
+    <string name="hd_scheduled">مجدول</string>
     <string name="hd_not_scheduled">غير مجدول</string>
     <string name="hd_future">لاحقًا</string>
     <string name="hd_count">عدد الإنجازات لهذا اليوم</string>
