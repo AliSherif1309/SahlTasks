@@ -116,6 +116,7 @@ class LaunchSmokeTest {
             })
             val root = activity.window.decorView
             assertTrue(descendants(root).filterIsInstance<TextView>().any { it.text.toString() == "Reading" })
+            assertTrue(descendants(root).filterIsInstance<TextView>().any { it.text.toString() == activity.getString(R.string.hd_scheduled) })
             val cell = descendants(root).filterIsInstance<TextView>().first {
                 it.contentDescription?.toString()?.endsWith(activity.getString(R.string.hd_partial)) == true
             }
