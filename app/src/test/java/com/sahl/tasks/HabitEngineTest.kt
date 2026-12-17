@@ -291,4 +291,130 @@ class HabitEngineTest {
         assertEquals(HabitDayBucket.SCHEDULED, thuPartition.scheduled[0].bucket)
         assertEquals(HabitMissedCatchup(LocalDate.of(2026, 12, 7), 3), thuPartition.scheduled[0].recentMissed)
     }
+
+    @Test fun globalDaySummaryAggregatesActiveHabitsAndExcludesArchivedAndDeleted() {
+        val zone = ZoneId.of("UTC")
+        val createdAt = ZonedDateTime.of(2026, 12, 1, 8, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val evalToday = LocalDate.of(2026, 12, 10)
+
+        val checkHabit = Habit("c", "Meditate", createdAt = createdAt)
+        val countHabit = Habit("k", "Water", goalType = HabitGoal.COUNT, targetCount = 3, createdAt = createdAt)
+        val archivedHabit = Habit("arch", "Old", isArchived = true, createdAt = createdAt)
+        val deletedHabit = Habit("del", "Removed", deletedAt = 1234L, createdAt = createdAt)
+        val habits = listOf(checkHabit, countHabit, archivedHabit, deletedHabit)
+
+        val logs = listOf(
+            // Dec 5: both done
+            HabitLog("c", LocalDate.of(2026, 12, 5).toEpochDay(), 1),
+            HabitLog("k", LocalDate.of(2026, 12, 5).toEpochDay(), 3),
+            // Dec 6: one done, one missed -> PARTIAL
+            HabitLog("c", LocalDate.of(2026, 12, 6).toEpochDay(), 1),
+            // Dec 7: count habit partially logged -> PARTIAL
+            HabitLog("k", LocalDate.of(2026, 12, 7).toEpochDay(), 1),
+            // Dec 8: deleted log must be ignored -> MISSED
+            HabitLog("c", LocalDate.of(2026, 12, 8).toEpochDay(), 1, deletedAt = 999L),
+        )
+
+        val dec5 = HabitEngine.globalDaySummary(habits, logs, LocalDate.of(2026, 12, 5), evalToday, zone)
+        assertEquals(HabitDayStatus.DONE, dec5.status)
+        assertEquals(2, dec5.scheduledCount)
+        assertEquals(2, dec5.completedCount)
+        assertEquals(0, dec5.partialCount)
+
+        val dec6 = HabitEngine.globalDaySummary(habits, logs, LocalDate.of(2026, 12, 6), evalToday, zone)
+        assertEquals(HabitDayStatus.PARTIAL, dec6.status)
+        assertEquals(2, dec6.scheduledCount)
+        assertEquals(1, dec6.completedCount)
+        assertEquals(0, dec6.partialCount)
+
+        val dec7 = HabitEngine.globalDaySummary(habits, logs, LocalDate.of(2026, 12, 7), evalToday, zone)
+        assertEquals(HabitDayStatus.PARTIAL, dec7.status)
+        assertEquals(2, dec7.scheduledCount)
+        assertEquals(0, dec7.completedCount)
+        assertEquals(1, dec7.partialCount)
+
+        val dec8 = HabitEngine.globalDaySummary(habits, logs, LocalDate.of(2026, 12, 8), evalToday, zone)
+        assertEquals(HabitDayStatus.MISSED, dec8.status)
+        assertEquals(2, dec8.scheduledCount)
+        assertEquals(0, dec8.completedCount)
+        assertEquals(0, dec8.partialCount)
+    }
+
+    @Test fun globalCalendarRespectsPreStartFutureAndMonthGrid() {
+        val zone = ZoneId.of("Asia/Qatar")
+        // Created on 2026-12-10; weekday habit Mon(1), Wed(3), Fri(5)
+        val createdAt = ZonedDateTime.of(2026, 12, 10, 9, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val monWedFri = Habit("mwf", "Gym", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "1,3,5", createdAt = createdAt)
+        val evalToday = LocalDate.of(2026, 12, 12) // Saturday
+
+        val grid = HabitEngine.globalCalendar(listOf(monWedFri), emptyList(), 2026, 12, evalToday, zone)
+        assertTrue(grid.all { it.size == 7 })
+        val days = grid.flatten().filterNotNull().associateBy { it.date.dayOfMonth }
+        assertEquals(31, days.size)
+
+        // Pre-start days 1..9 must be NOT_SCHEDULED with no scheduled indicator
+        for (d in 1..9) {
+            assertEquals(HabitDayStatus.NOT_SCHEDULED, days[d]!!.status)
+            assertFalse(days[d]!!.scheduledIndicator)
+        }
+        // Dec 11 is Friday (scheduled, no log -> MISSED)
+        assertEquals(HabitDayStatus.MISSED, days[11]!!.status)
+        assertEquals(1, days[11]!!.scheduledCount)
+        // Dec 12 is Saturday (not scheduled)
+        assertEquals(HabitDayStatus.NOT_SCHEDULED, days[12]!!.status)
+        // Dec 14 is Monday (future, scheduledIndicator = true), Dec 15 is Tuesday (future, scheduledIndicator = false)
+        assertEquals(HabitDayStatus.FUTURE, days[14]!!.status)
+        assertTrue(days[14]!!.scheduledIndicator)
+        assertEquals(HabitDayStatus.FUTURE, days[15]!!.status)
+        assertFalse(days[15]!!.scheduledIndicator)
+    }
+
+    @Test fun dayWindowNavigationBoundsAndShifting() {
+        val refToday = LocalDate.of(2026, 12, 17)
+        val minDate = HabitEngine.minNavigableDate(refToday)
+
+        // Clamping future & too-old dates
+        assertEquals(refToday, HabitEngine.clampDate(refToday.plusDays(10), refToday))
+        assertEquals(minDate, HabitEngine.clampDate(minDate.minusDays(10), refToday))
+
+        // Initial today window cannot shift forward past today
+        val todayWindow = HabitEngine.dayWindow(refToday, refToday, refToday)
+        assertEquals(7, todayWindow.days.size)
+        assertEquals(refToday.minusDays(6), todayWindow.startDate)
+        assertEquals(refToday, todayWindow.windowEndDate)
+        assertFalse(HabitEngine.canShiftWindow(todayWindow, 1, refToday))
+        assertTrue(HabitEngine.canShiftWindow(todayWindow, -1, refToday))
+        assertEquals(todayWindow, HabitEngine.shiftWindowByWeeks(todayWindow, 1, refToday))
+
+        // Shifting back 1 week moves both windowEndDate and selectedDate by 7 days
+        val prevWeek = HabitEngine.shiftWindowByWeeks(todayWindow, -1, refToday)
+        assertEquals(refToday.minusDays(7), prevWeek.windowEndDate)
+        assertEquals(refToday.minusDays(7), prevWeek.selectedDate)
+        assertTrue(HabitEngine.canShiftWindow(prevWeek, 1, refToday))
+
+        // Partial forward clamp from today - 3 clamps windowEndDate to today
+        val midWindow = HabitEngine.dayWindow(refToday.minusDays(4), refToday.minusDays(3), refToday)
+        val clampedForward = HabitEngine.shiftWindowByWeeks(midWindow, 1, refToday)
+        assertEquals(refToday, clampedForward.windowEndDate)
+        assertTrue(clampedForward.selectedDate in clampedForward.startDate..clampedForward.windowEndDate)
+
+        // Lower bound stops at minNavigableDate
+        val minEnd = minDate.plusDays(6)
+        val floorWindow = HabitEngine.dayWindow(minDate, minEnd, refToday)
+        assertFalse(HabitEngine.canShiftWindow(floorWindow, -1, refToday))
+        assertEquals(floorWindow, HabitEngine.shiftWindowByWeeks(floorWindow, -1, refToday))
+
+        // Selecting an out-of-window date (e.g. from global calendar 45 days ago) brings it into view
+        val farDate = refToday.minusDays(45)
+        val jumped = HabitEngine.dayWindow(farDate, refToday, refToday)
+        assertEquals(farDate, jumped.selectedDate)
+        assertTrue(farDate in jumped.days)
+
+        // Stepping day-by-day across window boundary shifts windowEndDate smoothly
+        val leftBoundary = HabitEngine.dayWindow(refToday.minusDays(6), refToday, refToday)
+        val steppedBack = HabitEngine.shiftSelectedDay(leftBoundary, -1, refToday)
+        assertEquals(refToday.minusDays(7), steppedBack.selectedDate)
+        assertEquals(refToday.minusDays(1), steppedBack.windowEndDate)
+        assertEquals(refToday, HabitEngine.shiftSelectedDay(todayWindow, 1, refToday).selectedDate)
+    }
 }

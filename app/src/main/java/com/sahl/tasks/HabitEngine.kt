@@ -15,9 +15,66 @@ data class HabitMissedCatchup(val missedDate: LocalDate, val daysAgo: Int)
 enum class HabitDayBucket { SCHEDULED, CATCH_UP, NOT_SCHEDULED }
 data class HabitDayEntry(val habit: Habit, val bucket: HabitDayBucket, val recentMissed: HabitMissedCatchup? = null)
 data class HabitDayPartition(val scheduled: List<HabitDayEntry>, val other: List<HabitDayEntry>)
+data class GlobalHabitDaySummary(
+    val date: LocalDate,
+    val scheduledCount: Int,
+    val completedCount: Int,
+    val partialCount: Int,
+    val status: HabitDayStatus,
+    val scheduledIndicator: Boolean = false,
+)
+data class HabitDayWindow(
+    val selectedDate: LocalDate,
+    val windowEndDate: LocalDate,
+) {
+    val startDate: LocalDate get() = windowEndDate.minusDays(6)
+    val days: List<LocalDate> get() = (6 downTo 0).map { windowEndDate.minusDays(it.toLong()) }
+}
 
 /** Weekdays use ISO day numbers (Monday = 1). Weeks run Monday through Sunday. */
 object HabitEngine {
+    const val MAX_HISTORY_YEARS = 5L
+
+    fun minNavigableDate(today: LocalDate): LocalDate = today.minusYears(MAX_HISTORY_YEARS)
+
+    fun clampDate(date: LocalDate, today: LocalDate): LocalDate =
+        date.coerceIn(minNavigableDate(today), today)
+
+    fun dayWindow(selectedDate: LocalDate, windowEndDate: LocalDate, today: LocalDate): HabitDayWindow {
+        val minDate = minNavigableDate(today)
+        val minEnd = minDate.plusDays(6).coerceAtMost(today)
+        val clampedSelected = clampDate(selectedDate, today)
+        var clampedEnd = windowEndDate.coerceIn(minEnd, today)
+        if (clampedSelected < clampedEnd.minusDays(6) || clampedSelected > clampedEnd) {
+            clampedEnd = clampedSelected.plusDays(3).coerceIn(minEnd, today)
+        }
+        return HabitDayWindow(clampedSelected, clampedEnd)
+    }
+
+    fun shiftWindowByWeeks(current: HabitDayWindow, deltaWeeks: Long, today: LocalDate): HabitDayWindow {
+        val base = dayWindow(current.selectedDate, current.windowEndDate, today)
+        val minEnd = minNavigableDate(today).plusDays(6).coerceAtMost(today)
+        val newEnd = base.windowEndDate.plusWeeks(deltaWeeks).coerceIn(minEnd, today)
+        val actualDays = newEnd.toEpochDay() - base.windowEndDate.toEpochDay()
+        val newSelected = base.selectedDate.plusDays(actualDays).coerceIn(newEnd.minusDays(6), newEnd)
+        return HabitDayWindow(newSelected, newEnd)
+    }
+
+    fun shiftSelectedDay(current: HabitDayWindow, deltaDays: Long, today: LocalDate): HabitDayWindow {
+        val base = dayWindow(current.selectedDate, current.windowEndDate, today)
+        val newSelected = clampDate(base.selectedDate.plusDays(deltaDays), today)
+        val minEnd = minNavigableDate(today).plusDays(6).coerceAtMost(today)
+        val newEnd = when {
+            newSelected > base.windowEndDate -> newSelected
+            newSelected < base.windowEndDate.minusDays(6) -> newSelected.plusDays(6)
+            else -> base.windowEndDate
+        }.coerceIn(minEnd, today)
+        return HabitDayWindow(newSelected, newEnd)
+    }
+
+    fun canShiftWindow(current: HabitDayWindow, deltaWeeks: Long, today: LocalDate): Boolean =
+        shiftWindowByWeeks(current, deltaWeeks, today).windowEndDate !=
+            dayWindow(current.selectedDate, current.windowEndDate, today).windowEndDate
     internal fun startDate(h: Habit, zone: ZoneId = ZoneId.systemDefault()): LocalDate? =
         if (h.createdAt > 0L) Instant.ofEpochMilli(h.createdAt).atZone(zone).toLocalDate() else null
 
@@ -118,6 +175,90 @@ object HabitEngine {
             }
         }
         return HabitDayPartition(scheduledList, catchUpList + notScheduledList)
+    }
+
+    private fun globalDaySummary(
+        activeHabits: List<Habit>,
+        logsByHabit: Map<String, Map<Long, Int>>,
+        starts: Map<String, LocalDate?>,
+        date: LocalDate,
+        today: LocalDate,
+    ): GlobalHabitDaySummary {
+        var scheduledCount = 0
+        var completedCount = 0
+        var partialCount = 0
+        for (h in activeHabits) {
+            val v = logsByHabit[h.id].orEmpty()
+            val start = starts[h.id]
+            val dayStatus = status(h, date, today, v, start)
+            val scheduledInd = isScheduledIndicator(h, date, dayStatus, start)
+            if (date > today) {
+                if (scheduledInd) scheduledCount++
+            } else {
+                when (dayStatus) {
+                    HabitDayStatus.DONE -> {
+                        scheduledCount++
+                        completedCount++
+                    }
+                    HabitDayStatus.PARTIAL -> {
+                        scheduledCount++
+                        partialCount++
+                    }
+                    HabitDayStatus.MISSED -> scheduledCount++
+                    HabitDayStatus.NOT_SCHEDULED, HabitDayStatus.FUTURE -> Unit
+                }
+            }
+        }
+        val (status, scheduledIndicator) = when {
+            date > today -> HabitDayStatus.FUTURE to (scheduledCount > 0)
+            scheduledCount == 0 -> HabitDayStatus.NOT_SCHEDULED to false
+            completedCount == scheduledCount -> HabitDayStatus.DONE to false
+            completedCount > 0 || partialCount > 0 -> HabitDayStatus.PARTIAL to false
+            else -> HabitDayStatus.MISSED to false
+        }
+        return GlobalHabitDaySummary(date, scheduledCount, completedCount, partialCount, status, scheduledIndicator)
+    }
+
+    fun globalDaySummary(
+        habits: List<Habit>,
+        logs: List<HabitLog>,
+        date: LocalDate,
+        today: LocalDate,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): GlobalHabitDaySummary {
+        val active = habits.filter { !it.isArchived && it.deletedAt == 0L }
+        val activeIds = active.map { it.id }.toSet()
+        val logsByHabit = logs
+            .filter { it.deletedAt == 0L && it.habitId in activeIds }
+            .groupBy { it.habitId }
+            .mapValues { (_, list) -> list.associate { it.epochDay to it.value } }
+        val starts = active.associate { it.id to startDate(it, zone) }
+        return globalDaySummary(active, logsByHabit, starts, date, today)
+    }
+
+    fun globalCalendar(
+        habits: List<Habit>,
+        logs: List<HabitLog>,
+        year: Int,
+        month: Int,
+        today: LocalDate,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): List<List<GlobalHabitDaySummary?>> {
+        val active = habits.filter { !it.isArchived && it.deletedAt == 0L }
+        val activeIds = active.map { it.id }.toSet()
+        val logsByHabit = logs
+            .filter { it.deletedAt == 0L && it.habitId in activeIds }
+            .groupBy { it.habitId }
+            .mapValues { (_, list) -> list.associate { it.epochDay to it.value } }
+        val starts = active.associate { it.id to startDate(it, zone) }
+        val ym = YearMonth.of(year, month)
+        val first = ym.atDay(1)
+        val cells = MutableList<GlobalHabitDaySummary?>(first.dayOfWeek.value - 1) { null }
+        for (d in 1..ym.lengthOfMonth()) {
+            cells.add(globalDaySummary(active, logsByHabit, starts, ym.atDay(d), today))
+        }
+        while (cells.size % 7 != 0) cells.add(null)
+        return cells.chunked(7)
     }
 
     fun calendar(h: Habit, logs: List<HabitLog>, year: Int, month: Int, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<List<HabitCalendarDay?>> {
