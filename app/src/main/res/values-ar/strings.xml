@@ -277,6 +277,14 @@
     <string name="habit_empty_title">ابنِ عادات تدوم</string>
     <string name="habit_empty_sub">خطوات صغيرة اليوم، وتقدم مستمر غدًا.</string>
     <string name="habit_first">أنشئ عادتك الأولى</string>
+    <string name="habit_calendar_title">تقويم العادات</string>
+    <string name="habit_calendar_open">فتح تقويم العادات</string>
+    <string name="habit_calendar_day_summary">%1$s: اكتمل %2$d من %3$d</string>
+    <string name="habit_calendar_day_none">%1$s: لا توجد عادات مجدولة</string>
+    <string name="habit_prev_week">الأسبوع السابق</string>
+    <string name="habit_next_week">الأسبوع التالي</string>
+    <string name="habit_jump_today">العودة لليوم</string>
+    <string name="habit_day_title">عادات %1$s</string>
     <string name="import_ticktick_habits">استيراد عادات TickTick (.xlsx)</string>
     <string name="import_ticktick_habits_desc">استيراد العادات والتذكيرات والسجلات اليومية. تُحدّث إعادة الاستيراد السجلات ذات الأسماء والتواريخ المتطابقة.</string>
     <string name="import_ticktick_habits_busy">جارٍ استيراد العادات…</string>

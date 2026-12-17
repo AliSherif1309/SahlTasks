@@ -2,19 +2,28 @@ package com.sahl.tasks
 
 import android.app.Activity
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.View
 import android.graphics.Color
+import android.graphics.drawable.LayerDrawable
+import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.LinearLayout
 import android.content.res.ColorStateList
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import java.text.NumberFormat
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.DecimalStyle
+import java.time.format.TextStyle
 import java.util.Locale
+import kotlin.math.abs
 
 /** Small platform-only habit screen. Repository work stays on its existing serial executor. */
 class HabitsView(private val activity: Activity, private val db: TaskDb,
@@ -22,13 +31,39 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
     private val p = SahlUi.palette(activity)
     private val repo = TaskRepo.get(activity)
     var selectedEpochDay: Long = LocalDate.now().toEpochDay()
+    var windowEndEpochDay: Long = LocalDate.now().toEpochDay()
     private val body = LinearLayout(activity).apply { orientation = VERTICAL }
     private var generation = 0
     var showArchived = false
+    private val emeraldAccent = 0xFF0D9488.toInt()
+    private val goldAccent = 0xFFD4A359.toInt()
     private fun dp(v: Int) = SahlUi.dp(activity, v)
     private val locale get() = activity.resources.configuration.locales[0] ?: Locale.getDefault()
     private fun dateText(date: LocalDate, pattern: String) = date.format(
         DateTimeFormatter.ofPattern(pattern, locale).withDecimalStyle(DecimalStyle.of(locale)))
+    private fun tint(color: Int, alpha: Int) = (color and 0x00FFFFFF) or (alpha shl 24)
+    private fun formatNumber(value: Int): String =
+        NumberFormat.getIntegerInstance(locale).apply { isGroupingUsed = false }.format(value)
+    private fun dayColors(status: HabitDayStatus, scheduledIndicator: Boolean = false): Pair<Int, Int> = when (status) {
+        HabitDayStatus.DONE -> tint(emeraldAccent, 56) to emeraldAccent
+        HabitDayStatus.PARTIAL -> tint(goldAccent, 51) to goldAccent
+        HabitDayStatus.MISSED -> tint(p.red, 36) to tint(p.red, 155)
+        HabitDayStatus.FUTURE, HabitDayStatus.NOT_SCHEDULED ->
+            if (scheduledIndicator) p.surfaceAlt to tint(emeraldAccent, 128)
+            else p.surfaceAlt to Color.TRANSPARENT
+    }
+    private fun statusLabel(status: HabitDayStatus): Int = when (status) {
+        HabitDayStatus.DONE -> R.string.hd_done
+        HabitDayStatus.PARTIAL -> R.string.hd_partial
+        HabitDayStatus.MISSED -> R.string.hd_missed
+        HabitDayStatus.NOT_SCHEDULED -> R.string.hd_not_scheduled
+        HabitDayStatus.FUTURE -> R.string.hd_future
+    }
+    private fun rangeTitle(start: LocalDate, end: LocalDate): String = when {
+        start.year == end.year && start.monthValue == end.monthValue -> dateText(end, "LLLL yyyy")
+        start.year == end.year -> "${dateText(start, "MMM")} \u2013 ${dateText(end, "MMM yyyy")}"
+        else -> "${dateText(start, "MMM yyyy")} \u2013 ${dateText(end, "MMM yyyy")}"
+    }
     init {
         orientation = VERTICAL
         setPadding(dp(16), dp(8), dp(16), 0)
@@ -114,18 +149,107 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
         val request = ++generation
         val archived = showArchived
         val today = LocalDate.now()
-        selectedEpochDay = selectedEpochDay.coerceIn(today.toEpochDay() - 6, today.toEpochDay())
+        val window = HabitEngine.dayWindow(
+            LocalDate.ofEpochDay(selectedEpochDay),
+            LocalDate.ofEpochDay(windowEndEpochDay),
+            today,
+        )
+        selectedEpochDay = window.selectedDate.toEpochDay()
+        windowEndEpochDay = window.windowEndDate.toEpochDay()
         repo.io({ Pair(db.habits(), db.habitLogs()) }, { (allHabits, rawLogs) ->
             if (request != generation || activity.isDestroyed) return@io
             val logs = rawLogs.filter { it.deletedAt == 0L }
             val active = allHabits.filter { !it.isArchived }
             val habits = allHabits.filter { it.isArchived == archived }
-            val selected = LocalDate.ofEpochDay(selectedEpochDay)
+            val selected = window.selectedDate
             body.removeAllViews()
-            val strip = LinearLayout(activity).apply { tag = "habit_week" }
-            for (offset in 6 downTo 0) {
-                val date = today.minusDays(offset.toLong())
+            val navBar = LinearLayout(activity).apply {
+                tag = "habit_week_nav"
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val canPrev = HabitEngine.canShiftWindow(window, -1, today)
+            val canNext = HabitEngine.canShiftWindow(window, 1, today)
+            fun shiftWeek(deltaWeeks: Long) {
+                val next = HabitEngine.shiftWindowByWeeks(window, deltaWeeks, today)
+                selectedEpochDay = next.selectedDate.toEpochDay()
+                windowEndEpochDay = next.windowEndDate.toEpochDay()
+                reload()
+            }
+            navBar.addView(SahlUi.iconButton(activity, R.drawable.ic_chevron_left, text(R.string.habit_prev_week), p,
+                if (canPrev) p.ink else p.muted) {
+                if (canPrev) shiftWeek(-1)
+            }.apply {
+                isEnabled = canPrev
+                alpha = if (canPrev) 1f else 0.35f
+            })
+            navBar.addView(label(rangeTitle(window.startDate, window.windowEndDate), 15f, true).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { showGlobalCalendarSheet(active, logs, today) }
+            }, LayoutParams(0, WRAP_CONTENT, 1f))
+            navBar.addView(SahlUi.iconButton(activity, R.drawable.ic_calendar, text(R.string.habit_calendar_open), p, p.green) {
+                showGlobalCalendarSheet(active, logs, today)
+            }.apply {
+                tag = "habit_calendar_btn"
+                background = SahlUi.ripple(SahlUi.oval(p.greenSoft), p.green, dp(22))
+            }, LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(4) })
+            navBar.addView(SahlUi.iconButton(activity, R.drawable.ic_chevron_right, text(R.string.habit_next_week), p,
+                if (canNext) p.ink else p.muted) {
+                if (canNext) shiftWeek(1)
+            }.apply {
+                isEnabled = canNext
+                alpha = if (canNext) 1f else 0.35f
+            })
+            body.addView(navBar, SahlUi.lp(bottom = dp(4)))
+
+            val touchSlop = ViewConfiguration.get(activity).scaledTouchSlop * 2
+            val strip = object : LinearLayout(activity) {
+                private var downX = 0f
+                private var downY = 0f
+                private var swiping = false
+                override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            downX = ev.x
+                            downY = ev.y
+                            swiping = false
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = abs(ev.x - downX)
+                            val dy = abs(ev.y - downY)
+                            if (dx > touchSlop && dx > dy * 1.2f) {
+                                swiping = true
+                                parent?.requestDisallowInterceptTouchEvent(true)
+                                return true
+                            }
+                        }
+                    }
+                    return super.onInterceptTouchEvent(ev)
+                }
+                override fun onTouchEvent(event: MotionEvent): Boolean {
+                    if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                        if (swiping && event.actionMasked == MotionEvent.ACTION_UP) {
+                            val dx = event.x - downX
+                            if (abs(dx) > touchSlop) {
+                                val isRtl = layoutDirection == View.LAYOUT_DIRECTION_RTL || SahlUi.isArabic(activity)
+                                val swipeDeltaWeeks = if (dx > 0f) (if (isRtl) 1L else -1L) else (if (isRtl) -1L else 1L)
+                                if (HabitEngine.canShiftWindow(window, swipeDeltaWeeks, today)) {
+                                    shiftWeek(swipeDeltaWeeks)
+                                }
+                            }
+                        }
+                        swiping = false
+                        parent?.requestDisallowInterceptTouchEvent(false)
+                        return true
+                    }
+                    return super.onTouchEvent(event)
+                }
+            }.apply { tag = "habit_week" }
+            for (date in window.days) {
                 val chosen = selected == date
+                val daySummary = HabitEngine.globalDaySummary(active, logs, date, today)
                 val column = LinearLayout(activity).apply {
                     orientation = VERTICAL; gravity = Gravity.CENTER
                     minimumHeight = dp(96)
@@ -141,25 +265,42 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
                         dp(22), dp(1), if (!chosen && date == today) p.gold else Color.TRANSPARENT)
                 }, LayoutParams(MATCH_PARENT, dp(44)).apply { setMargins(dp(2), dp(4), dp(2), dp(4)) })
                 column.addView(View(activity).apply {
-                    background = SahlUi.oval(p.green)
-                    visibility = if (logs.any { log -> log.epochDay == date.toEpochDay() && log.value > 0 && active.any { it.id == log.habitId } }) View.VISIBLE else View.INVISIBLE
+                    val dotColor = when (daySummary.status) {
+                        HabitDayStatus.DONE -> p.green
+                        HabitDayStatus.PARTIAL -> p.gold
+                        else -> p.green
+                    }
+                    background = SahlUi.oval(dotColor)
+                    visibility = if (daySummary.status == HabitDayStatus.DONE || daySummary.status == HabitDayStatus.PARTIAL) View.VISIBLE else View.INVISIBLE
                 }, LayoutParams(dp(5), dp(5)))
                 strip.addView(column, LayoutParams(0, WRAP_CONTENT, 1f))
             }
             body.addView(strip)
+            if (selected != today || window.windowEndDate != today) {
+                val jumpRow = LinearLayout(activity).apply { gravity = Gravity.CENTER }
+                jumpRow.addView(SahlUi.chip(activity, text(R.string.habit_jump_today), R.drawable.ic_today, p, selected = true) {
+                    selectedEpochDay = today.toEpochDay()
+                    windowEndEpochDay = today.toEpochDay()
+                    reload()
+                }.apply { tag = "habit_today_btn" })
+                body.addView(jumpRow, SahlUi.lp(top = dp(4), bottom = dp(4)))
+            }
             if (active.isNotEmpty()) {
-                val scheduled = active.filter { h -> HabitEngine.calendar(h, logs, selected.year, selected.monthValue, today)
-                    .flatten().filterNotNull().any { it.date == selected && it.status != HabitDayStatus.NOT_SCHEDULED } }
-                val completed = scheduled.count { h -> (logs.firstOrNull { it.habitId == h.id && it.epochDay == selectedEpochDay }?.value ?: 0) >= if (h.goalType == HabitGoal.CHECK) 1 else h.targetCount.coerceAtLeast(1) }
+                val selectedSummary = HabitEngine.globalDaySummary(active, logs, selected, today)
                 val summary = SahlUi.card(activity, p, 16).apply { tag = "habit_summary" }
                 summary.addView(label(dateText(selected, "EEEE, d MMMM"), 14f, true))
-                summary.addView(label(activity.getString(R.string.habit_momentum, completed, scheduled.size), 24f, true), SahlUi.lp(top = dp(8)))
-                summary.addView(progress(completed, scheduled.size), LayoutParams(MATCH_PARENT, dp(8)).apply { topMargin = dp(10); bottomMargin = dp(12) })
+                summary.addView(label(activity.getString(R.string.habit_momentum, selectedSummary.completedCount, selectedSummary.scheduledCount), 24f, true), SahlUi.lp(top = dp(8)))
+                summary.addView(progress(selectedSummary.completedCount, selectedSummary.scheduledCount), LayoutParams(MATCH_PARENT, dp(8)).apply { topMargin = dp(10); bottomMargin = dp(12) })
                 summary.addView(streak(active.maxOf { HabitEngine.stats(it, logs, today).currentStreak }), LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
                 body.addView(summary, SahlUi.lp(top = dp(12), bottom = dp(16)))
             }
             val header = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
-            header.addView(label(text(if (archived) R.string.habit_archived_title else R.string.habit_today_title), 18f, true), LayoutParams(0, WRAP_CONTENT, 1f))
+            val sectionTitle = when {
+                archived -> text(R.string.habit_archived_title)
+                selected == today -> text(R.string.habit_today_title)
+                else -> activity.getString(R.string.habit_day_title, dateText(selected, "EEE, d MMM"))
+            }
+            header.addView(label(sectionTitle, 18f, true), LayoutParams(0, WRAP_CONTENT, 1f))
             header.addView(SahlUi.chip(activity, text(if (archived) R.string.habit_active else R.string.habit_archived), 0, p) { showArchived = !archived; reload() })
             body.addView(header, SahlUi.lp(top = dp(8), bottom = dp(8)))
             if (habits.isEmpty()) {
@@ -276,6 +417,134 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
                     repo.deleteHabit(h.id) { onMutated(); reload() }
                 }
             }
+        ))
+    }
+    private fun showGlobalCalendarSheet(active: List<Habit>, logs: List<HabitLog>, today: LocalDate) {
+        val selected = LocalDate.ofEpochDay(selectedEpochDay)
+        var month = YearMonth.from(selected)
+        val minDate = HabitEngine.minNavigableDate(today)
+        val titleView = label("", 18f, true).apply { textAlignment = View.TEXT_ALIGNMENT_CENTER }
+        val grid = LinearLayout(activity).apply { orientation = VERTICAL }
+        val selectedSummary = HabitEngine.globalDaySummary(active, logs, selected, today)
+        val selectedDateText = Fmt.date(activity, selected.toEpochDay())
+        val summaryLineText = if (selectedSummary.scheduledCount == 0) {
+            activity.getString(R.string.habit_calendar_day_none, selectedDateText)
+        } else {
+            activity.getString(
+                R.string.habit_calendar_day_summary,
+                selectedDateText,
+                selectedSummary.completedCount,
+                selectedSummary.scheduledCount,
+            )
+        }
+        lateinit var sheet: android.app.Dialog
+        fun selectDay(date: LocalDate) {
+            val updated = HabitEngine.dayWindow(date, LocalDate.ofEpochDay(windowEndEpochDay), today)
+            selectedEpochDay = updated.selectedDate.toEpochDay()
+            windowEndEpochDay = updated.windowEndDate.toEpochDay()
+            sheet.dismiss()
+            reload()
+        }
+        fun render() {
+            titleView.text = month.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale).withDecimalStyle(DecimalStyle.of(locale)))
+            grid.removeAllViews()
+            HabitEngine.globalCalendar(active, logs, month.year, month.monthValue, today).forEach { week ->
+                val weekRow = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+                week.forEach { cell ->
+                    val tile = cell?.let { day ->
+                        val isToday = day.date == today
+                        val isSelected = day.date == selected
+                        val (fill, border) = dayColors(day.status, day.scheduledIndicator)
+                        label(formatNumber(day.date.dayOfMonth), 15f,
+                            isToday || isSelected || day.status == HabitDayStatus.DONE,
+                            if (border == Color.TRANSPARENT && !isToday && !isSelected) p.muted else p.ink).apply {
+                            gravity = Gravity.CENTER
+                            textAlignment = View.TEXT_ALIGNMENT_CENTER
+                            setPadding(0, 0, 0, 0)
+                            setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                            val tileBackground = SahlUi.shape(fill, dp(10), dp(1), border)
+                            background = when {
+                                isSelected -> LayerDrawable(arrayOf(
+                                    SahlUi.shape(p.surface, dp(12), dp(2), SahlUi.EMERALD), tileBackground
+                                )).apply { setLayerInset(1, dp(3), dp(3), dp(3), dp(3)) }
+                                isToday -> LayerDrawable(arrayOf(
+                                    SahlUi.shape(p.surface, dp(12), dp(1), p.ink), tileBackground
+                                )).apply { setLayerInset(1, dp(3), dp(3), dp(3), dp(3)) }
+                                else -> tileBackground
+                            }
+                            val labelRes = if (day.scheduledIndicator) R.string.hd_scheduled else statusLabel(day.status)
+                            val formattedDate = Fmt.date(activity, day.date.toEpochDay())
+                            contentDescription = if (day.scheduledCount > 0 && day.date <= today) {
+                                activity.getString(R.string.habit_calendar_day_summary, formattedDate, day.completedCount, day.scheduledCount)
+                            } else {
+                                activity.getString(R.string.hd_day_status, formattedDate, text(labelRes))
+                            }
+                            if (day.date <= today && day.date >= minDate) {
+                                isClickable = true
+                                isFocusable = true
+                                setOnClickListener { selectDay(day.date) }
+                            }
+                        }
+                    }
+                    val slot = object : FrameLayout(activity) {
+                        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                            val side = (MeasureSpec.getSize(widthMeasureSpec) - dp(4)).coerceIn(0, dp(48))
+                            tile?.layoutParams?.apply { width = side; height = side }
+                            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(side + dp(4), MeasureSpec.EXACTLY))
+                        }
+                    }
+                    if (tile != null) slot.addView(tile, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
+                    weekRow.addView(slot, LayoutParams(0, WRAP_CONTENT, 1f))
+                }
+                grid.addView(weekRow)
+            }
+            SahlUi.applyFont(grid)
+        }
+        val card = SahlUi.card(activity, p, 10)
+        card.addView(label(summaryLineText, 13f, true, p.green).apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+        }, SahlUi.lp(bottom = dp(6)))
+        card.addView(LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(SahlUi.iconButton(activity, R.drawable.ic_chevron_left, text(R.string.hd_previous), p) {
+                month = month.minusMonths(1); render()
+            })
+            addView(titleView, LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(SahlUi.iconButton(activity, R.drawable.ic_chevron_right, text(R.string.hd_next), p) {
+                month = month.plusMonths(1); render()
+            })
+        })
+        card.addView(LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            DayOfWeek.values().forEach { day ->
+                addView(label(day.getDisplayName(TextStyle.NARROW, locale), 12f, color = p.muted).apply {
+                    gravity = Gravity.CENTER
+                    textAlignment = View.TEXT_ALIGNMENT_CENTER
+                }, LayoutParams(0, dp(32), 1f))
+            }
+        })
+        card.addView(grid)
+        card.addView(LinearLayout(activity).apply {
+            gravity = Gravity.CENTER
+            listOf(HabitDayStatus.DONE, HabitDayStatus.PARTIAL, HabitDayStatus.MISSED).forEachIndexed { index, status ->
+                addView(View(activity).apply { background = SahlUi.oval(dayColors(status).second) },
+                    SahlUi.lp(dp(8), dp(8), start = if (index == 0) 0 else dp(8), end = dp(4)))
+                addView(label(text(statusLabel(status)), 11f, color = p.muted))
+            }
+            addView(View(activity).apply {
+                background = SahlUi.oval(Color.TRANSPARENT, dp(1), tint(emeraldAccent, 165))
+            }, SahlUi.lp(dp(8), dp(8), start = dp(8), end = dp(4)))
+            addView(label(text(R.string.hd_scheduled), 11f, color = p.muted))
+        }, SahlUi.lp(top = dp(10), bottom = dp(4)))
+        render()
+        sheet = SahlUi.bottomSheet(activity, text(R.string.habit_calendar_title), card, listOf(
+            SahlUi.Action(text(R.string.today)) {
+                selectedEpochDay = today.toEpochDay()
+                windowEndEpochDay = today.toEpochDay()
+                reload()
+            },
+            SahlUi.Action(text(R.string.close), primary = true),
         ))
     }
     fun createHabit() {
