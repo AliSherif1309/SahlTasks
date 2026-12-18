@@ -152,6 +152,8 @@ class TaskDb(
 
     private fun addHabitCheckInNoteSchema(db: SQLiteDatabase) {
         addMissingColumns(db, "habits", listOf("prompt_note_on_check_in INTEGER NOT NULL DEFAULT 0"))
+        db.execSQL("""CREATE TABLE IF NOT EXISTS habit_logs (id TEXT PRIMARY KEY NOT NULL, habit_id TEXT NOT NULL,
+            epoch_day INTEGER NOT NULL, value INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL, deleted_at INTEGER NOT NULL)""")
         addMissingColumns(db, "habit_logs", listOf("note TEXT NOT NULL DEFAULT ''"))
     }
 
