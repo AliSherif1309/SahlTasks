@@ -105,6 +105,7 @@ data class Habit(
     val reminderTimeMin: Int? = null, val prayerAnchor: String = "", val isArchived: Boolean = false,
     val sortOrder: Long = 0, val createdAt: Long = 0, val updatedAt: Long = 0, val deletedAt: Long = 0,
     val extraReminderTimes: List<Int> = emptyList(),
+    val promptNoteOnCheckIn: Boolean = false,
 )
 
 internal const val MAX_HABIT_REMINDERS = 5

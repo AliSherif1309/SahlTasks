@@ -33,6 +33,7 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
     var selectedEpochDay: Long = LocalDate.now().toEpochDay()
     var windowEndEpochDay: Long = LocalDate.now().toEpochDay()
     private val body = LinearLayout(activity).apply { orientation = VERTICAL }
+    private val bannerHost = HabitNoteUi.BannerHost(activity, p, bottomMarginDp = 84)
     private var generation = 0
     var showArchived = false
     private val emeraldAccent = 0xFF0D9488.toInt()
@@ -66,12 +67,49 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
     }
     init {
         orientation = VERTICAL
-        setPadding(dp(16), dp(8), dp(16), 0)
-        addView(ScrollView(activity).apply {
+        val overlay = FrameLayout(activity)
+        overlay.addView(ScrollView(activity).apply {
             isFillViewport = true; clipToPadding = false
-            setPadding(0, 0, 0, dp(88))
+            setPadding(dp(16), dp(8), dp(16), dp(88))
             addView(body, LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        }, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        overlay.addView(bannerHost.view, bannerHost.layoutParams())
+        addView(overlay, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    }
+    private fun openNoteSheet(h: Habit, day: Long, existingNote: String, isAutoPrompt: Boolean = false) {
+        HabitNoteUi.showNoteSheet(
+            activity = activity,
+            p = p,
+            habit = h,
+            epochDay = day,
+            existingNote = existingNote,
+            isAutoPrompt = isAutoPrompt,
+            onSave = { noteText ->
+                repo.setHabitLogNote(h.id, day, noteText) {
+                    onMutated()
+                    reload()
+                    if (noteText.isNotBlank()) bannerHost.show(text(R.string.habit_note_saved))
+                    else if (existingNote.isNotBlank()) bannerHost.show(text(R.string.habit_note_cleared))
+                }
+            },
+            onClear = {
+                repo.setHabitLogNote(h.id, day, "") {
+                    onMutated()
+                    reload()
+                    bannerHost.show(text(R.string.habit_note_cleared))
+                }
+            },
+        )
+    }
+    private fun onHabitCompleted(h: Habit, day: Long, existingNote: String) {
+        if (h.promptNoteOnCheckIn) {
+            openNoteSheet(h, day, existingNote, isAutoPrompt = true)
+        } else {
+            val actionLabel = text(if (existingNote.isBlank()) R.string.habit_note_add else R.string.habit_note_edit)
+            bannerHost.show(activity.getString(R.string.habit_checked_in_msg, h.name), actionLabel) {
+                openNoteSheet(h, day, existingNote, isAutoPrompt = false)
+            }
+        }
     }
     private fun text(id: Int) = activity.getString(id)
     private fun label(value: String, size: Float = 14f, bold: Boolean = false, color: Int = p.ink) =
@@ -136,9 +174,15 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
         fun logComplete(date: LocalDate) {
             val day = date.toEpochDay()
             val existing = logs.firstOrNull { it.habitId == h.id && it.epochDay == day }
+            val existingNote = existing?.note.orEmpty()
+            val wasDone = (existing?.value ?: 0) >= target
             val next = if (h.goalType == HabitGoal.CHECK) 1 else maxOf(existing?.value ?: 0, target)
             SahlSound.playComplete(activity)
-            repo.setHabitLog(h.id, day, next, existing?.note.orEmpty()) { onMutated(); reload() }
+            repo.setHabitLog(h.id, day, next, existingNote) {
+                onMutated()
+                reload()
+                if (!wasDone && next >= target) onHabitCompleted(h, day, existingNote)
+            }
         }
         SahlUi.optionsSheet(activity, h.name, listOf(
             SahlUi.Option(missedOptionLabel, R.drawable.ic_check, tint = p.gold) { logComplete(missed.missedDate) },
@@ -351,19 +395,26 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
     private fun addHabitCard(entry: HabitDayEntry, archived: Boolean, selected: LocalDate, today: LocalDate, logs: List<HabitLog>) {
         val h = entry.habit
         val isNonScheduled = !archived && entry.bucket != HabitDayBucket.SCHEDULED
-        val value = logs.firstOrNull { it.habitId == h.id && it.epochDay == selectedEpochDay }?.value ?: 0
+        val log = logs.firstOrNull { it.habitId == h.id && it.epochDay == selectedEpochDay }
+        val value = log?.value ?: 0
+        val existingNote = log?.note?.trim().orEmpty()
         val target = if (h.goalType == HabitGoal.CHECK) 1 else h.targetCount.coerceAtLeast(1)
         fun save(next: Int) {
-            if (value < target && next >= target) SahlSound.playComplete(activity)
+            val newlyCompleted = value < target && next >= target
+            if (newlyCompleted) SahlSound.playComplete(activity)
             val day = selectedEpochDay
-            repo.setHabitLog(h.id, day, next) { onMutated(); reload() }
+            repo.setHabitLog(h.id, day, next, existingNote) {
+                onMutated()
+                reload()
+                if (newlyCompleted) onHabitCompleted(h, day, existingNote)
+            }
         }
         val card = LinearLayout(activity).apply {
             orientation = VERTICAL; setPadding(dp(12), dp(16), dp(12), dp(16))
             background = SahlUi.shape(if (isNonScheduled) p.surfaceAlt else p.surface, dp(16), dp(1), p.ring)
             elevation = if (isNonScheduled) 0f else dp(1).toFloat()
             setOnClickListener { activity.startActivity(android.content.Intent(activity, HabitDetailActivity::class.java).putExtra(HabitDetailActivity.EXTRA_HABIT_ID, h.id)) }
-            setOnLongClickListener { showActions(h); true }
+            setOnLongClickListener { showActions(h, log); true }
         }
         val row = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
         row.addView(View(activity).apply {
@@ -380,6 +431,24 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
         val frequency = text(when (h.frequencyType) { HabitFrequency.DAILY -> R.string.habit_daily; HabitFrequency.WEEKDAYS -> R.string.hd_custom_weekdays; else -> R.string.hd_weekly })
         info.addView(label(frequency + " / " + activity.getString(R.string.habit_progress, value, target), 12f, color = p.muted))
         info.addView(streak(HabitEngine.stats(h, logs, today).currentStreak), LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        if (existingNote.isNotEmpty()) {
+            val noteRow = LinearLayout(activity).apply {
+                tag = "habit_note_indicator"
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                background = SahlUi.ripple(SahlUi.shape(p.surfaceAlt, dp(10), dp(1), p.ring), p.green, dp(10))
+                isClickable = true
+                isFocusable = true
+                contentDescription = text(R.string.habit_note_indicator_desc)
+                addView(SahlUi.icon(activity, R.drawable.ic_notes, p.green, 14), LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) })
+                addView(label(existingNote.lineSequence().first(), 12f, color = p.muted).apply {
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }, LayoutParams(0, WRAP_CONTENT, 1f))
+                setOnClickListener { openNoteSheet(h, selectedEpochDay, existingNote) }
+            }
+            info.addView(noteRow, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+        }
         if (!archived) {
             entry.recentMissed?.let { missed ->
                 info.addView(missedBadge(h, missed, today, target, logs), LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(6) })
@@ -403,21 +472,30 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
             card.addView(progress(value, target), LayoutParams(MATCH_PARENT, dp(6)).apply { topMargin = dp(12) })
         }
         // The menu remains a separate accessible target without dominating the card.
-        row.addView(SahlUi.iconButton(activity, R.drawable.ic_more, text(R.string.habit_actions), p, p.muted) { showActions(h) })
+        row.addView(SahlUi.iconButton(activity, R.drawable.ic_more, text(R.string.habit_actions), p, p.muted) { showActions(h, log) })
         body.addView(card, SahlUi.lp(top = dp(12)))
     }
-    private fun showActions(h: Habit) {
-        SahlUi.optionsSheet(activity, h.name, listOf(
-            SahlUi.Option(text(if (h.isArchived) R.string.habit_unarchive else R.string.habit_archive), R.drawable.ic_restore) {
-                repo.archiveHabit(h.id, !h.isArchived) { onMutated(); reload() }
-            },
-            SahlUi.Option(text(R.string.delete), R.drawable.ic_delete, tint = p.red) {
-                SahlUi.confirm(activity, text(R.string.habit_delete), activity.getString(R.string.habit_delete_message, h.name),
-                    text(R.string.delete), danger = true) {
-                    repo.deleteHabit(h.id) { onMutated(); reload() }
-                }
+    private fun showActions(h: Habit, log: HabitLog? = null) {
+        val options = mutableListOf<SahlUi.Option>()
+        if (!h.isArchived && log != null && (log.value > 0 || log.note.isNotBlank())) {
+            options += SahlUi.Option(
+                text(if (log.note.isBlank()) R.string.habit_note_add else R.string.habit_note_edit),
+                R.drawable.ic_notes,
+                tint = p.green,
+            ) {
+                openNoteSheet(h, selectedEpochDay, log.note)
             }
-        ))
+        }
+        options += SahlUi.Option(text(if (h.isArchived) R.string.habit_unarchive else R.string.habit_archive), R.drawable.ic_restore) {
+            repo.archiveHabit(h.id, !h.isArchived) { onMutated(); reload() }
+        }
+        options += SahlUi.Option(text(R.string.delete), R.drawable.ic_delete, tint = p.red) {
+            SahlUi.confirm(activity, text(R.string.habit_delete), activity.getString(R.string.habit_delete_message, h.name),
+                text(R.string.delete), danger = true) {
+                repo.deleteHabit(h.id) { onMutated(); reload() }
+            }
+        }
+        SahlUi.optionsSheet(activity, h.name, options)
     }
     private fun showGlobalCalendarSheet(active: List<Habit>, logs: List<HabitLog>, today: LocalDate) {
         val selected = LocalDate.ofEpochDay(selectedEpochDay)
@@ -445,6 +523,8 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
             sheet.dismiss()
             reload()
         }
+        val activeIds = active.map { it.id }.toSet()
+        val notedDays = logs.filter { it.deletedAt == 0L && it.note.isNotBlank() && it.habitId in activeIds }.map { it.epochDay }.toSet()
         fun render() {
             titleView.text = month.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale).withDecimalStyle(DecimalStyle.of(locale)))
             grid.removeAllViews()
@@ -454,8 +534,9 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
                     val tile = cell?.let { day ->
                         val isToday = day.date == today
                         val isSelected = day.date == selected
+                        val hasNote = day.date.toEpochDay() in notedDays
                         val (fill, border) = dayColors(day.status, day.scheduledIndicator)
-                        label(formatNumber(day.date.dayOfMonth), 15f,
+                        val dayLabel = label(formatNumber(day.date.dayOfMonth), 15f,
                             isToday || isSelected || day.status == HabitDayStatus.DONE,
                             if (border == Color.TRANSPARENT && !isToday && !isSelected) p.muted else p.ink).apply {
                             gravity = Gravity.CENTER
@@ -479,6 +560,8 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
                             } else {
                                 activity.getString(R.string.hd_day_status, formattedDate, text(labelRes))
                             }
+                        }
+                        HabitNoteUi.wrapCalendarTile(activity, dayLabel, hasNote, goldAccent).apply {
                             if (day.date <= today && day.date >= minDate) {
                                 isClickable = true
                                 isFocusable = true

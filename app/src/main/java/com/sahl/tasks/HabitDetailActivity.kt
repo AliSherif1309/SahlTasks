@@ -47,6 +47,7 @@ class HabitDetailActivity : SahlActivity() {
     private lateinit var history: LinearLayout
     private lateinit var form: LinearLayout
     private lateinit var scroll: ScrollView
+    private lateinit var bannerHost: HabitNoteUi.BannerHost
     private var editor: HabitEditor? = null
     private var habit: Habit? = null
     private var month = YearMonth.now()
@@ -82,11 +83,16 @@ class HabitDetailActivity : SahlActivity() {
             addView(form, SahlUi.lp(top = dp(16)))
         }
         scroll = ScrollView(this).apply { addView(body) }
-        setRoot(habitColumn().apply {
+        bannerHost = HabitNoteUi.BannerHost(this, p, bottomMarginDp = 16)
+        val content = habitColumn().apply {
             setBackgroundColor(p.bg)
             isFocusableInTouchMode = true
             addView(header)
             addView(scroll, SahlUi.lp(MATCH_PARENT, 0, 1f))
+        }
+        setRoot(FrameLayout(this).apply {
+            addView(content, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(bannerHost.view, bannerHost.layoutParams())
         })
         val id = intent.getStringExtra(EXTRA_HABIT_ID) ?: return finish()
         repo.io({ it.habits().firstOrNull { h -> h.id == id } }, { loaded ->
@@ -209,6 +215,8 @@ class HabitDetailActivity : SahlActivity() {
     private fun calendar(h: Habit, logs: List<HabitLog>, today: LocalDate): LinearLayout {
         val title = SahlUi.label(this, "", p, 18f, bold = true).apply { textAlignment = View.TEXT_ALIGNMENT_CENTER }
         val grid = habitColumn()
+        val notesSection = habitColumn()
+        val logsByDay = logs.filter { it.deletedAt == 0L }.associateBy { it.epochDay }
         fun render() {
             title.text = month.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale).withDecimalStyle(DecimalStyle.of(locale)))
             grid.removeAllViews()
@@ -217,8 +225,10 @@ class HabitDetailActivity : SahlActivity() {
                     week.forEach { cell ->
                         val tile = cell?.let { day ->
                             val highlight = day.date == today
+                            val log = logsByDay[day.date.toEpochDay()]
+                            val hasNote = log?.note?.isNotBlank() == true
                             val (fill, border) = dayColors(day.status, day.scheduledIndicator)
-                            SahlUi.label(this@HabitDetailActivity, habitNumber(day.date.dayOfMonth), p, 15f,
+                            val dayLabel = SahlUi.label(this@HabitDetailActivity, habitNumber(day.date.dayOfMonth), p, 15f,
                                 bold = highlight || day.status == HabitDayStatus.DONE,
                                 color = if (border == Color.TRANSPARENT && !highlight) p.muted else p.ink).apply {
                                 gravity = Gravity.CENTER
@@ -230,11 +240,23 @@ class HabitDetailActivity : SahlActivity() {
                                     SahlUi.shape(p.surface, dp(12), dp(1), p.ink), tileBackground
                                 )).apply { setLayerInset(1, dp(3), dp(3), dp(3), dp(3)) } else tileBackground
                                 val labelRes = if (day.scheduledIndicator) R.string.hd_scheduled else statusLabel(day.status)
-                                contentDescription = getString(R.string.hd_day_status,
-                                    Fmt.date(this@HabitDetailActivity, day.date.toEpochDay()), getString(labelRes))
+                                val formattedDate = Fmt.date(this@HabitDetailActivity, day.date.toEpochDay())
+                                contentDescription = getString(
+                                    if (hasNote) R.string.hd_day_has_note else R.string.hd_day_status,
+                                    formattedDate,
+                                    getString(labelRes),
+                                )
+                            }
+                            HabitNoteUi.wrapCalendarTile(this@HabitDetailActivity, dayLabel, hasNote, HABIT_GOLD).apply {
                                 if (day.date <= today) {
                                     isFocusable = true
                                     setOnClickListener { checkIn(h, logs, day.date) }
+                                    if (log != null && (log.value > 0 || hasNote)) {
+                                        setOnLongClickListener {
+                                            openNoteSheet(h, day.date.toEpochDay(), log.note)
+                                            true
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -251,7 +273,41 @@ class HabitDetailActivity : SahlActivity() {
                     }
                 })
             }
+            notesSection.removeAllViews()
+            val monthStart = month.atDay(1).toEpochDay()
+            val monthEnd = month.atEndOfMonth().toEpochDay()
+            val notedLogs = logs
+                .filter { it.deletedAt == 0L && it.epochDay in monthStart..monthEnd && it.note.isNotBlank() }
+                .sortedByDescending { it.epochDay }
+            if (notedLogs.isNotEmpty()) {
+                val notesCard = SahlUi.card(this@HabitDetailActivity, p, 12).apply { tag = "hd_notes_history_card" }
+                notesCard.addView(SahlUi.label(this@HabitDetailActivity, getString(R.string.hd_notes_history), p, 14f, bold = true))
+                notedLogs.forEach { log ->
+                    val itemRow = habitRow().apply {
+                        setPadding(dp(8), dp(8), dp(8), dp(8))
+                        background = SahlUi.ripple(SahlUi.shape(p.surfaceAlt, dp(12), dp(1), p.ring), p.green, dp(12))
+                        isClickable = true
+                        isFocusable = true
+                        addView(SahlUi.icon(this@HabitDetailActivity, R.drawable.ic_notes, HABIT_EMERALD, 16),
+                            SahlUi.lp(dp(16), dp(16), end = dp(10)))
+                        val textCol = habitColumn().apply {
+                            addView(SahlUi.label(this@HabitDetailActivity, Fmt.date(this@HabitDetailActivity, log.epochDay), p, 13f, bold = true))
+                            addView(SahlUi.label(this@HabitDetailActivity, log.note.trim(), p, 13f, color = p.muted).apply {
+                                maxLines = 3
+                                ellipsize = TextUtils.TruncateAt.END
+                            }, SahlUi.lp(top = dp(2)))
+                        }
+                        addView(textCol, SahlUi.lp(0, WRAP_CONTENT, 1f))
+                        addView(SahlUi.icon(this@HabitDetailActivity, R.drawable.ic_edit, p.muted, 18),
+                            SahlUi.lp(dp(18), dp(18), start = dp(8)))
+                        setOnClickListener { openNoteSheet(h, log.epochDay, log.note) }
+                    }
+                    notesCard.addView(itemRow, SahlUi.lp(top = dp(8)))
+                }
+                notesSection.addView(notesCard, SahlUi.lp(top = dp(12)))
+            }
             SahlUi.applyFont(grid)
+            SahlUi.applyFont(notesSection)
         }
         val card = SahlUi.card(this, p, 10)
         card.addView(habitRow().apply {
@@ -285,7 +341,10 @@ class HabitDetailActivity : SahlActivity() {
             addView(SahlUi.label(this@HabitDetailActivity, getString(R.string.hd_scheduled), p, 11f, color = p.muted))
         }, SahlUi.lp(top = dp(10), bottom = dp(4)))
         render()
-        return card
+        return habitColumn().apply {
+            addView(card)
+            addView(notesSection)
+        }
     }
 
     private fun dayColors(status: HabitDayStatus, scheduledIndicator: Boolean = false): Pair<Int, Int> = when (status) {
@@ -305,19 +364,108 @@ class HabitDetailActivity : SahlActivity() {
         HabitDayStatus.FUTURE -> R.string.hd_future
     }
 
+    private fun openNoteSheet(h: Habit, day: Long, existingNote: String, isAutoPrompt: Boolean = false) {
+        HabitNoteUi.showNoteSheet(
+            activity = this,
+            p = p,
+            habit = h,
+            epochDay = day,
+            existingNote = existingNote,
+            isAutoPrompt = isAutoPrompt,
+            onSave = { noteText ->
+                repo.setHabitLogNote(h.id, day, noteText) {
+                    reloadHistory()
+                    if (noteText.isNotBlank()) bannerHost.show(getString(R.string.habit_note_saved))
+                    else if (existingNote.isNotBlank()) bannerHost.show(getString(R.string.habit_note_cleared))
+                }
+            },
+            onClear = {
+                repo.setHabitLogNote(h.id, day, "") {
+                    reloadHistory()
+                    bannerHost.show(getString(R.string.habit_note_cleared))
+                }
+            },
+        )
+    }
+
+    private fun onHabitCompleted(h: Habit, day: Long, existingNote: String) {
+        if (h.promptNoteOnCheckIn) {
+            openNoteSheet(h, day, existingNote, isAutoPrompt = true)
+        } else {
+            val actionLabel = getString(if (existingNote.isBlank()) R.string.habit_note_add else R.string.habit_note_edit)
+            bannerHost.show(getString(R.string.habit_checked_in_msg, h.name), actionLabel) {
+                openNoteSheet(h, day, existingNote, isAutoPrompt = false)
+            }
+        }
+    }
+
     private fun checkIn(h: Habit, logs: List<HabitLog>, date: LocalDate) {
-        val log = logs.firstOrNull { it.epochDay == date.toEpochDay() }
+        val day = date.toEpochDay()
+        val log = logs.firstOrNull { it.epochDay == day }
         val value = log?.value ?: 0
+        val existingNote = log?.note?.trim().orEmpty()
         val target = if (h.goalType == HabitGoal.CHECK) 1 else h.targetCount.coerceAtLeast(1)
         fun update(count: Int) {
-            if (value < target && count >= target) SahlSound.playComplete(this)
-            repo.setHabitLog(h.id, date.toEpochDay(), count, log?.note.orEmpty()) { reloadHistory() }
+            val newlyCompleted = value < target && count >= target
+            if (newlyCompleted) SahlSound.playComplete(this)
+            repo.setHabitLog(h.id, day, count, existingNote) {
+                reloadHistory()
+                if (newlyCompleted) onHabitCompleted(h, day, existingNote)
+            }
         }
-        if (h.goalType == HabitGoal.CHECK) update(if (value > 0) 0 else 1)
-        else {
+        if (h.goalType == HabitGoal.CHECK) {
+            if (value == 0) {
+                update(1)
+            } else {
+                val content = habitColumn()
+                if (existingNote.isNotEmpty()) {
+                    content.addView(SahlUi.label(this, existingNote, p, 14f, color = p.muted).apply {
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        background = SahlUi.shape(p.surfaceAlt, dp(12), dp(1), p.ring)
+                    }, SahlUi.lp(bottom = dp(8)))
+                }
+                lateinit var sheet: android.app.Dialog
+                content.addView(SahlUi.sheetRow(
+                    this, p,
+                    getString(if (existingNote.isBlank()) R.string.habit_note_add else R.string.habit_note_edit),
+                    R.drawable.ic_notes, iconTint = p.green,
+                ) {
+                    sheet.dismiss()
+                    openNoteSheet(h, day, existingNote)
+                })
+                content.addView(SahlUi.sheetRow(
+                    this, p,
+                    getString(R.string.habit_reset),
+                    R.drawable.ic_close, iconTint = p.red,
+                ) {
+                    sheet.dismiss()
+                    update(0)
+                })
+                sheet = SahlUi.bottomSheet(this, Fmt.date(this, day), content)
+            }
+        } else {
             var count = value
+            val content = habitColumn()
             val picker = HabitStepper(this, p, R.string.hd_count, count, 0..Int.MAX_VALUE, editable = true) { count = it }
-            SahlUi.bottomSheet(this, Fmt.date(this, date.toEpochDay()), picker, listOf(
+            content.addView(picker)
+            lateinit var sheet: android.app.Dialog
+            if (value > 0 || existingNote.isNotEmpty()) {
+                if (existingNote.isNotEmpty()) {
+                    content.addView(SahlUi.label(this, existingNote, p, 13f, color = p.muted).apply {
+                        setPadding(dp(12), dp(8), dp(12), dp(8))
+                        background = SahlUi.shape(p.surfaceAlt, dp(12), dp(1), p.ring)
+                    }, SahlUi.lp(top = dp(10)))
+                }
+                content.addView(SahlUi.sheetRow(
+                    this, p,
+                    getString(if (existingNote.isBlank()) R.string.habit_note_add else R.string.habit_note_edit),
+                    R.drawable.ic_notes, iconTint = p.green,
+                ) {
+                    sheet.dismiss()
+                    openNoteSheet(h, day, existingNote)
+                }, SahlUi.lp(top = dp(8)))
+            }
+            sheet = SahlUi.bottomSheet(this, Fmt.date(this, day), content, listOf(
                 SahlUi.Action(getString(R.string.cancel)),
                 SahlUi.Action(getString(R.string.save), primary = true) { update(count) }
             ))
@@ -351,6 +499,7 @@ internal class HabitEditor(
     private var color = saved?.getString("color") ?: initial.colorHex
     private var reminders = normalizeHabitReminderTimes(saved?.getIntArray("reminders")?.toList() ?: initial.reminderTimes())
     private var prayer = saved?.getString("prayer") ?: initial.prayerAnchor
+    private var promptNoteOnCheckIn = saved?.getBoolean("promptNoteOnCheckIn") ?: initial.promptNoteOnCheckIn
     private val name = input(R.string.habit_name, saved?.getString("name") ?: initial.name)
     private val notes = if (includeNotes) input(R.string.hd_notes, saved?.getString("notes") ?: initial.notes, multiline = true) else null
     private val unit = input(R.string.hd_unit, saved?.getString("unit") ?: initial.unitLabel)
@@ -363,6 +512,7 @@ internal class HabitEditor(
         .apply { tag = "habit_weekly_picker" }
     private val countPicker = activity.habitColumn().apply { tag = "habit_count_picker" }
     private val reminderSection = activity.habitColumn()
+    private val promptNoteSection = activity.habitColumn().apply { tag = "habit_prompt_note_toggle" }
 
     init {
         orientation = VERTICAL
@@ -400,8 +550,26 @@ internal class HabitEditor(
             isHorizontalScrollBarEnabled = false
             addView(choices(prayers, prayer.substringBefore(':').lowercase(), segmented = false) { prayer = it })
         })
+        addView(promptNoteSection, SahlUi.lp(top = dp(14)))
+        renderPromptNoteToggle()
         updateVisibility()
         SahlUi.applyFont(this)
+    }
+
+    private fun renderPromptNoteToggle() {
+        promptNoteSection.removeAllViews()
+        promptNoteSection.addView(
+            SahlUi.toggleRow(
+                activity, p, activity.getString(R.string.hd_prompt_note_on_checkin),
+                R.drawable.ic_notes, promptNoteOnCheckIn,
+            ) {
+                promptNoteOnCheckIn = !promptNoteOnCheckIn
+                renderPromptNoteToggle()
+            }.apply {
+                background = SahlUi.ripple(SahlUi.shape(p.surfaceAlt, dp(14), dp(1), p.ring), p.green, dp(14))
+            }
+        )
+        SahlUi.applyFont(promptNoteSection)
     }
 
     private fun dp(value: Int) = activity.habitDp(value)
@@ -597,7 +765,7 @@ internal class HabitEditor(
         return initial.copy(name = title, notes = notes?.text?.toString()?.trim() ?: initial.notes,
             frequencyType = frequency, weekdaysCsv = weekdays.sorted().joinToString(","), weeklyTarget = weekly,
             goalType = goal, targetCount = target, unitLabel = unit.text.toString().trim(),
-            colorHex = color, prayerAnchor = prayer).withReminderTimes(reminders)
+            colorHex = color, prayerAnchor = prayer, promptNoteOnCheckIn = promptNoteOnCheckIn).withReminderTimes(reminders)
     }
 
     fun state() = Bundle().apply {
@@ -612,6 +780,7 @@ internal class HabitEditor(
         putString("color", color)
         putIntArray("reminders", reminders.toIntArray())
         putString("prayer", prayer)
+        putBoolean("promptNoteOnCheckIn", promptNoteOnCheckIn)
     }
 }
 
