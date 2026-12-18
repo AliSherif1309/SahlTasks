@@ -156,4 +156,36 @@ class ProNotificationsTest {
                 constantAlertIntervalMin = 0), TasksBackup.parse(legacy.toString()).tasks.single())
         }
     }
+
+    @Test fun todayAndRecurringTasksAreNotBuriedUnderOverdueInDigestOrBriefing() {
+        val friday = LocalDate.of(2026, 12, 18)
+        val today = friday.toEpochDay()
+        val overdue = (1..4).map {
+            Task("overdue-$it", title = "Overdue $it", dueDateEpochDay = today - (10 - it), priority = 2)
+        }
+        val ordinaryToday = Task("today-plain", title = "Plain today", dueDateEpochDay = today, priority = 1)
+        val fridayCharity = Task(
+            "friday-charity",
+            title = "صدقة الجمعة",
+            dueDateEpochDay = today,
+            priority = 1,
+            recurrenceRule = "WEEKLY:1:5",
+        )
+        val futureTask = Task("tomorrow", title = "Tomorrow task", dueDateEpochDay = today + 1)
+        val all = overdue + ordinaryToday + fridayCharity + futureTask
+
+        val prioritized = NotificationHelper.prioritizeTodayDigestTasks(all, today)
+        assertEquals(6, prioritized.size)
+        assertFalse(prioritized.any { it.id == futureTask.id })
+        assertEquals(fridayCharity.id, prioritized.first().id)
+        assertEquals(ordinaryToday.id, prioritized[1].id)
+        assertTrue(prioritized.take(3).any { it.title == "صدقة الجمعة" })
+
+        val summary = MorningBriefingScheduler.summarize(friday, all, emptyList(), emptyList())
+        assertEquals(listOf("صدقة الجمعة", "Plain today"), summary.titles)
+        val app = RuntimeEnvironment.getApplication()
+        val card = NotificationHelper.briefingCard(app, summary, showOverdueTitles = true)
+        assertTrue(card.rows.any { it.text == "صدقة الجمعة" })
+        assertEquals(2, card.overflow)
+    }
 }

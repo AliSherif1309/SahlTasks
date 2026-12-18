@@ -256,6 +256,10 @@
     <string name="habit_reminder_body">It is time for your habit</string>
     <string name="habit_reminder_count">Target: %1$d</string>
     <string name="habit_log_done">Log Done</string>
+    <string name="habit_digest_title">Habits due today: %1$s</string>
+    <string name="habit_digest_action_done">Done: %1$s</string>
+    <string name="habit_digest_progress">%1$s/%2$s</string>
+    <string name="habit_digest_more">+%1$s more habits</string>
     <string name="habit_missed_yesterday">Missed yesterday</string>
     <string name="habit_missed_two_days">Missed 2d ago</string>
     <string name="habit_missed_days_ago">Missed %1$dd ago</string>

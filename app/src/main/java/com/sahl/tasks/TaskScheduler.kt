@@ -223,10 +223,13 @@ object TaskScheduler {
 
     internal const val HABIT_CHANNEL = "habit_reminders"
     internal const val HABIT_REQUEST_CODE = 1
+    internal const val HABIT_DIGEST_TAG = "habit_digest"
+    internal const val HABIT_DIGEST_ID = 6
     private const val HABIT_PREFS = "habit_alarm_ids"
 
     private const val HABIT_PRAYER_SLOT = MAX_HABIT_REMINDERS
     internal const val HABIT_CATCHUP_SLOT = HABIT_PRAYER_SLOT + 1
+    internal const val HABIT_DONE_SLOT = HABIT_CATCHUP_SLOT + 1
     internal const val HABIT_CATCHUP_TAG_PREFIX = "habit_catchup:"
 
     internal data class HabitCatchupAlarm(val missedDate: LocalDate, val triggerAt: Long)
@@ -366,9 +369,38 @@ object TaskScheduler {
     internal fun habitUri(id: String): Uri = Uri.Builder().scheme("sahltasks").authority("habit").appendPath(id).build()
 
     private fun habitDetail(context: Context, id: String): PendingIntent = PendingIntent.getActivity(
-        context, HABIT_REQUEST_CODE, Intent(context, HabitDetailActivity::class.java).setData(habitUri(id))
+        context, habitRequestCode(id, HABIT_DONE_SLOT), Intent(context, HabitDetailActivity::class.java).setData(habitUri(id))
             .putExtra(HabitDetailActivity.EXTRA_HABIT_ID, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    private fun habitDigestDismissed(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context, HABIT_DIGEST_ID, Intent(context, TaskReminderReceiver::class.java)
+            .setAction(TaskReminderReceiver.HABIT_DISMISSED),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    internal fun dueHabitsForDigest(
+        habits: List<Habit>,
+        logs: List<HabitLog>,
+        now: Long,
+        zone: ZoneId,
+        prayers: List<AdhanUnionBridge.Prayer>,
+        postedToday: Set<String>,
+    ): List<Habit> {
+        val todayDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val day = todayDate.toEpochDay()
+        val todayLogs = logs.filter { it.epochDay == day && it.deletedAt == 0L }.associateBy { it.habitId }
+        return habits
+            .filter { habit ->
+                if (habit.isArchived || habit.deletedAt != 0L) return@filter false
+                if (!HabitEngine.scheduled(habit, todayDate)) return@filter false
+                val target = if (habit.goalType == HabitGoal.CHECK) 1 else habit.targetCount.coerceAtLeast(1)
+                val done = (todayLogs[habit.id]?.value ?: 0) >= target
+                !done && (hasDueHabitReminderToday(habit, now, zone, prayers) || habit.id in postedToday)
+            }
+            .sortedWith(
+                compareBy<Habit>({ it.sortOrder }, { it.reminderTimes().firstOrNull() ?: Int.MAX_VALUE }, { it.name }),
+            )
+    }
 
     private fun refreshHabits(context: Context, db: TaskDb, now: Long, zone: ZoneId) {
         val manager = context.getSystemService(AlarmManager::class.java)
@@ -387,14 +419,16 @@ object TaskScheduler {
         val postedToday = if (storedDay == day) {
             prefs.getStringSet("posted_today", emptySet()).orEmpty().toMutableSet()
         } else {
+            notifications.cancel(HABIT_DIGEST_TAG, HABIT_DIGEST_ID)
             notifications.activeNotifications
                 .filter { it.id == 1 && (it.tag?.startsWith("habit:") == true || it.tag?.startsWith(HABIT_CATCHUP_TAG_PREFIX) == true) }
                 .forEach { notifications.cancel(it.tag, 1) }
             mutableSetOf()
         }
-        val activeHabitTags = notifications.activeNotifications
+        // Clean up any legacy per-habit notifications replaced by the single grouped digest.
+        notifications.activeNotifications
             .filter { it.id == 1 && it.tag?.startsWith("habit:") == true }
-            .mapNotNullTo(mutableSetOf()) { it.tag }
+            .forEach { notifications.cancel(it.tag, 1) }
         val armed = mutableSetOf<String>()
         fun cancel(alarm: PendingIntent?) {
             if (alarm == null) return
@@ -440,12 +474,15 @@ object TaskScheduler {
             }
             if (completedToday || !HabitEngine.scheduled(habit, todayDate)) {
                 dismissHabit(context, habit.id)
-            } else if ("habit:${habit.id}" !in activeHabitTags && hasDueHabitReminderToday(habit, now, zone, prayers)) {
-                val alreadyAlerted = habit.id in postedToday
-                if (postHabit(context, db, habit.id, silent = alreadyAlerted, now = now, zone = zone)) {
-                    postedToday.add(habit.id)
-                    activeHabitTags.add("habit:${habit.id}")
-                }
+            }
+        }
+        val digestHabits = dueHabitsForDigest(habits, recentLogs, now, zone, prayers, postedToday)
+        if (digestHabits.isEmpty()) {
+            notifications.cancel(HABIT_DIGEST_TAG, HABIT_DIGEST_ID)
+        } else {
+            val hasNewDue = digestHabits.any { it.id !in postedToday }
+            if (postHabitDigest(context, digestHabits, logs, day, silent = !hasNewDue)) {
+                postedToday.addAll(digestHabits.map { it.id })
             }
         }
         val activeIds = habits.mapTo(mutableSetOf()) { it.id }
@@ -477,6 +514,48 @@ object TaskScheduler {
         val value = db.habitLogs(id, day, day).firstOrNull()?.value ?: 0
         val target = if (habit.goalType == HabitGoal.CHECK) 1 else habit.targetCount.coerceAtLeast(1)
         if (value >= target || !canNotify(context)) return false
+        val prefs = context.getSharedPreferences(HABIT_PREFS, Context.MODE_PRIVATE)
+        val posted = if (prefs.getLong("posted_day", Long.MIN_VALUE) == day) {
+            prefs.getStringSet("posted_today", emptySet()).orEmpty().toMutableSet()
+        } else mutableSetOf()
+        posted.add(id)
+        prefs.edit().putLong("posted_day", day).putStringSet("posted_today", posted).apply()
+        return refreshHabitDigest(context, db, silent = silent, now = now, zone = zone)
+    }
+
+    internal fun refreshHabitDigest(
+        context: Context,
+        db: TaskDb,
+        silent: Boolean = true,
+        now: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val habits = db.habits().filter { !it.isArchived && it.deletedAt == 0L }
+        val prayers = if (habits.any { it.prayerAnchor.isNotEmpty() }) AdhanUnionBridge.query(context) else emptyList()
+        val todayDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val day = todayDate.toEpochDay()
+        val logs = db.habitLogs(from = day, to = day)
+        val prefs = context.getSharedPreferences(HABIT_PREFS, Context.MODE_PRIVATE)
+        val posted = if (prefs.getLong("posted_day", Long.MIN_VALUE) == day) {
+            prefs.getStringSet("posted_today", emptySet()).orEmpty()
+        } else emptySet()
+        val due = dueHabitsForDigest(habits, logs, now, zone, prayers, posted)
+        if (due.isEmpty()) {
+            manager.cancel(HABIT_DIGEST_TAG, HABIT_DIGEST_ID)
+            return false
+        }
+        return postHabitDigest(context, due, logs.associateBy { it.habitId }, day, silent = silent)
+    }
+
+    internal fun postHabitDigest(
+        context: Context,
+        dueHabits: List<Habit>,
+        todayLogs: Map<String, HabitLog>,
+        day: Long,
+        silent: Boolean = false,
+    ): Boolean {
+        if (dueHabits.isEmpty() || !canNotify(context)) return false
         val localized = SahlUi.localize(context)
         val manager = context.getSystemService(NotificationManager::class.java)
         val channelId = if (silent) NotificationHelper.PINNED_CHANNEL else HABIT_CHANNEL
@@ -489,25 +568,95 @@ object TaskScheduler {
                 HABIT_CHANNEL, localized.getString(R.string.habit_reminder_channel), NotificationManager.IMPORTANCE_HIGH,
             ).apply { enableVibration(true) })
         }
-        val body = if (habit.goalType == HabitGoal.COUNT) localized.getString(R.string.habit_reminder_count, target) else localized.getString(R.string.habit_reminder_body)
-        val notification = NotificationHelper.alert(localized, Notification.Builder(localized, channelId), habit.name, body,
-            Notification.Action.Builder(null, localized.getString(R.string.habit_log_done), habitBroadcast(context, TaskReminderReceiver.HABIT_DONE, id)).build())
-            .setContentIntent(habitDetail(context, id))
-            .setDeleteIntent(habitBroadcast(context, TaskReminderReceiver.HABIT_DISMISSED, id))
+        val single = dueHabits.singleOrNull()
+        val title = single?.name ?: localized.getString(R.string.habit_digest_title, Fmt.number(localized, dueHabits.size))
+        val collapsedBody = if (single != null) {
+            val target = if (single.goalType == HabitGoal.CHECK) 1 else single.targetCount.coerceAtLeast(1)
+            if (single.goalType == HabitGoal.COUNT) localized.getString(R.string.habit_reminder_count, target)
+            else localized.getString(R.string.habit_reminder_body)
+        } else {
+            dueHabits.take(3).joinToString(" · ") { it.name }
+        }
+        val collapsed = android.widget.RemoteViews(localized.packageName, R.layout.sahl_notif_collapsed).apply {
+            setTextViewText(R.id.sahl_notif_title, title)
+            setTextViewText(R.id.sahl_notif_subtitle, collapsedBody)
+            setViewVisibility(R.id.sahl_notif_subtitle, android.view.View.VISIBLE)
+        }
+        val expanded = android.widget.RemoteViews(localized.packageName, R.layout.sahl_notif_habit_digest_expanded).apply {
+            setTextViewText(R.id.sahl_hd_title, localized.getString(R.string.habit_today_title))
+            setTextViewText(R.id.sahl_hd_pill, Fmt.number(localized, dueHabits.size))
+            val rows = intArrayOf(R.id.sahl_hd_row_1, R.id.sahl_hd_row_2, R.id.sahl_hd_row_3, R.id.sahl_hd_row_4, R.id.sahl_hd_row_5)
+            val divs = intArrayOf(0, R.id.sahl_hd_div_2, R.id.sahl_hd_div_3, R.id.sahl_hd_div_4, R.id.sahl_hd_div_5)
+            val checks = intArrayOf(R.id.sahl_hd_check_1, R.id.sahl_hd_check_2, R.id.sahl_hd_check_3, R.id.sahl_hd_check_4, R.id.sahl_hd_check_5)
+            val names = intArrayOf(R.id.sahl_hd_name_1, R.id.sahl_hd_name_2, R.id.sahl_hd_name_3, R.id.sahl_hd_name_4, R.id.sahl_hd_name_5)
+            val metas = intArrayOf(R.id.sahl_hd_meta_1, R.id.sahl_hd_meta_2, R.id.sahl_hd_meta_3, R.id.sahl_hd_meta_4, R.id.sahl_hd_meta_5)
+            val shown = dueHabits.take(rows.size)
+            shown.forEachIndexed { idx, habit ->
+                if (idx > 0) setViewVisibility(divs[idx], android.view.View.VISIBLE)
+                setViewVisibility(rows[idx], android.view.View.VISIBLE)
+                setTextViewText(names[idx], habit.name)
+                setOnClickPendingIntent(names[idx], habitDetail(context, habit.id))
+                setOnClickPendingIntent(
+                    checks[idx],
+                    habitDoneBroadcast(context, habit.id, day, requestCode = habitRequestCode(habit.id, HABIT_DONE_SLOT)),
+                )
+                if (habit.goalType == HabitGoal.COUNT) {
+                    val target = habit.targetCount.coerceAtLeast(1)
+                    val current = (todayLogs[habit.id]?.value ?: 0).coerceAtLeast(0)
+                    setViewVisibility(metas[idx], android.view.View.VISIBLE)
+                    setTextViewText(
+                        metas[idx],
+                        localized.getString(
+                            R.string.habit_digest_progress,
+                            Fmt.number(localized, current),
+                            Fmt.number(localized, target),
+                        ),
+                    )
+                }
+            }
+            val overflow = (dueHabits.size - shown.size).coerceAtLeast(0)
+            if (overflow > 0) {
+                setViewVisibility(R.id.sahl_hd_more, android.view.View.VISIBLE)
+                setTextViewText(R.id.sahl_hd_more, localized.getString(R.string.habit_digest_more, Fmt.number(localized, overflow)))
+            }
+        }
+        val openIntent = if (single != null) {
+            habitDetail(context, single.id)
+        } else {
+            PendingIntent.getActivity(
+                context, HABIT_DIGEST_ID, Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+        val builder = Notification.Builder(localized, channelId)
+            .setSmallIcon(R.drawable.ic_sahl_notif)
+            .setColor(NotificationHelper.GOLD)
+            .setContentTitle(title)
+            .setContentText(collapsedBody)
+            .setStyle(Notification.DecoratedCustomViewStyle())
+            .setCustomContentView(collapsed)
+            .setCustomBigContentView(expanded)
+            .setContentIntent(openIntent)
+            .setDeleteIntent(habitDigestDismissed(context))
             .setOngoing(true)
             .setAutoCancel(false)
             .setOnlyAlertOnce(silent)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .build()
+        dueHabits.take(3).forEach { habit ->
+            val label = if (single != null) localized.getString(R.string.habit_log_done)
+            else localized.getString(R.string.habit_digest_action_done, habit.name)
+            val action = Notification.Action.Builder(
+                null,
+                label,
+                habitDoneBroadcast(context, habit.id, day, requestCode = habitRequestCode(habit.id, HABIT_DONE_SLOT)),
+            ).build()
+            builder.addAction(action)
+        }
+        val notification = builder.build()
         notification.flags = notification.flags or Notification.FLAG_NO_CLEAR or Notification.FLAG_ONGOING_EVENT
         return try {
-            manager.notify("habit:" + id, 1, notification)
-            val prefs = context.getSharedPreferences(HABIT_PREFS, Context.MODE_PRIVATE)
-            val posted = if (prefs.getLong("posted_day", Long.MIN_VALUE) == day) {
-                prefs.getStringSet("posted_today", emptySet()).orEmpty().toMutableSet()
-            } else mutableSetOf()
-            posted.add(id)
-            prefs.edit().putLong("posted_day", day).putStringSet("posted_today", posted).apply()
+            manager.notify(HABIT_DIGEST_TAG, HABIT_DIGEST_ID, notification)
             true
         } catch (_: SecurityException) {
             false

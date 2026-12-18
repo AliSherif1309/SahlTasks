@@ -45,16 +45,23 @@ internal object NotificationHelper {
     data class BriefingCard(val rows: List<BriefingRow>, val overflow: Int)
 
     fun briefingCard(context: Context, summary: MorningBriefingScheduler.Summary, showOverdueTitles: Boolean): BriefingCard {
-        val tasks = buildList {
-            if (showOverdueTitles && summary.overdueTitles.isNotEmpty()) {
-                summary.overdueTitles.forEach { add(BriefingRow(context.getString(R.string.briefing_overdue_task, it), R.drawable.dot_sahl_coral)) }
-            } else {
-                add(BriefingRow(context.getString(R.string.briefing_overdue_count, Fmt.number(context, summary.overdue)), R.drawable.dot_sahl_coral))
-            }
-            summary.titles.forEach { add(BriefingRow(it, R.drawable.dot_sahl_emerald)) }
+        val overdueRows = if (showOverdueTitles && summary.overdueTitles.isNotEmpty()) {
+            summary.overdueTitles.map { BriefingRow(context.getString(R.string.briefing_overdue_task, it), R.drawable.dot_sahl_coral) }
+        } else {
+            listOf(BriefingRow(context.getString(R.string.briefing_overdue_count, Fmt.number(context, summary.overdue)), R.drawable.dot_sahl_coral))
         }
-        return BriefingCard(tasks.take(4) + BriefingRow(context.getString(R.string.briefing_habits_count,
-            Fmt.number(context, summary.habits)), R.drawable.dot_sahl_gold), (tasks.size - 4).coerceAtLeast(0))
+        val todayRows = summary.titles.map { BriefingRow(it, R.drawable.dot_sahl_emerald) }
+        val maxOverdueRows = if (!showOverdueTitles || todayRows.isEmpty()) 4
+        else minOf(overdueRows.size, (4 - todayRows.size).coerceAtLeast(2))
+        val visibleTasks = (overdueRows.take(maxOverdueRows) + todayRows).take(4)
+        val totalTasks = overdueRows.size + todayRows.size
+        return BriefingCard(
+            visibleTasks + BriefingRow(
+                context.getString(R.string.briefing_habits_count, Fmt.number(context, summary.habits)),
+                R.drawable.dot_sahl_gold,
+            ),
+            (totalTasks - visibleTasks.size).coerceAtLeast(0),
+        )
     }
 
     private fun card(context: Context, layout: Int, title: String, body: String): RemoteViews =
@@ -299,6 +306,19 @@ internal object NotificationHelper {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+    /** Orders Today/Digest items so due-today (and recurring) tasks are never buried under overdue backlog. */
+    internal fun prioritizeTodayDigestTasks(openTasks: List<Task>, today: Long): List<Task> {
+        val visible = openTasks.filter { TaskRules.isVisibleIn(it, SmartView.TODAY, null, today) }
+        val todayComparator = compareByDescending<Task> { it.isPinnedToTop }
+            .thenByDescending { it.recurrenceRule.isNotEmpty() }
+            .thenBy { it.dueTimeMin ?: Int.MAX_VALUE }
+            .thenByDescending { it.priority }
+            .thenBy { it.sortOrder }
+        val dueToday = visible.filter { it.dueDateEpochDay == today }.sortedWith(todayComparator)
+        val overdue = TaskRules.sort(visible.filter { (it.dueDateEpochDay ?: today) < today }, SortMode.DUE, SmartView.TODAY)
+        return dueToday + overdue
+    }
+
     fun refreshStatusBar(
         context: Context,
         openTasks: List<Task>,
@@ -315,10 +335,7 @@ internal object NotificationHelper {
         manager.createNotificationChannel(NotificationChannel(
             PINNED_CHANNEL, localized.getString(R.string.pin_channel), NotificationManager.IMPORTANCE_LOW,
         ))
-        val dueToday = TaskRules.sort(
-            openTasks.filter { TaskRules.isVisibleIn(it, SmartView.TODAY, null, today) },
-            SortMode.DUE, SmartView.TODAY,
-        )
+        val dueToday = prioritizeTodayDigestTasks(openTasks, today)
         val overdueCount = dueToday.count { (it.dueDateEpochDay ?: today) < today }
         val todayOnlyCount = dueToday.size - overdueCount
         val doneToday = completedToday.coerceAtLeast(0)
