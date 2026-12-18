@@ -33,8 +33,8 @@ class TaskReminderReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         val id = intent.data?.lastPathSegment
         when (action) {
-            COMPLETE, UNPIN, PINNED_DISMISSED, SNOOZE_15, SNOOZE_60, HABIT_REMINDER, HABIT_CATCHUP_REMINDER, HABIT_DONE, HABIT_DISMISSED -> if (id == null) return
-            REMINDER, BOUNDARY, BRIEFING, STATUS_BAR_DISMISSED, HIDE_STATUS_BAR -> Unit
+            COMPLETE, UNPIN, PINNED_DISMISSED, SNOOZE_15, SNOOZE_60, HABIT_REMINDER, HABIT_CATCHUP_REMINDER, HABIT_DONE -> if (id == null) return
+            HABIT_DISMISSED, REMINDER, BOUNDARY, BRIEFING, STATUS_BAR_DISMISSED, HIDE_STATUS_BAR -> Unit
             else -> if (action !in reschedule) return
         }
         val result = goAsync()
@@ -44,7 +44,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
                 HABIT_REMINDER -> TaskScheduler.postHabit(repo.app, db, requireNotNull(id))
                 HABIT_CATCHUP_REMINDER -> TaskScheduler.postHabitCatchup(repo.app, db, requireNotNull(id))
                 HABIT_DISMISSED -> {
-                    TaskScheduler.postHabit(repo.app, db, requireNotNull(id), silent = true)
+                    TaskScheduler.refreshHabitDigest(repo.app, db, silent = true)
                     return@io
                 }
                 HABIT_DONE -> {

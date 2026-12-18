@@ -175,7 +175,13 @@ internal object MorningBriefingScheduler {
     fun summarize(date: LocalDate, tasks: List<Task>, habits: List<Habit>, logs: List<HabitLog>): Summary {
         val day = date.toEpochDay()
         val due = tasks.filter { TaskRules.isVisibleIn(it, SmartView.TODAY, null, day) }
-        val today = TaskRules.sort(due.filter { it.dueDateEpochDay == day }, SortMode.DUE, SmartView.TODAY)
+        val today = due.filter { it.dueDateEpochDay == day }.sortedWith(
+            compareByDescending<Task> { it.isPinnedToTop }
+                .thenByDescending { it.recurrenceRule.isNotEmpty() }
+                .thenBy { it.dueTimeMin ?: Int.MAX_VALUE }
+                .thenByDescending { it.priority }
+                .thenBy { it.sortOrder },
+        )
         val overdue = TaskRules.sort(due.filter { it.dueDateEpochDay != day }, SortMode.DUE, SmartView.TODAY)
         val remaining = habits.count { HabitEngine.remainsToday(it, logs, date) }
         return Summary(today.size, overdue.size, remaining, today.map { it.title }, overdue.map { it.title })
