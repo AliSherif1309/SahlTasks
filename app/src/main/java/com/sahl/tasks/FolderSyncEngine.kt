@@ -110,6 +110,7 @@ object FolderSyncEngine {
         put("prayerAnchor", h.prayerAnchor)
         put("isArchived", h.isArchived); put("sortOrder", h.sortOrder); put("createdAt", h.createdAt)
         put("updatedAt", h.updatedAt); put("deletedAt", h.deletedAt)
+        put("promptNoteOnCheckIn", h.promptNoteOnCheckIn)
     }
     fun logJson(l: HabitLog) = JSONObject().apply {
         put("id", l.id); put("habitId", l.habitId); put("epochDay", l.epochDay); put("value", l.value)
@@ -164,10 +165,12 @@ object FolderSyncEngine {
                     j.optInt("targetCount", 1), j.optString("unitLabel", ""), j.optString("colorHex", DEFAULT_LIST_COLOR),
                     j.optInt("reminderTimeMin", -1).takeIf { it in 0..1439 }, j.optString("prayerAnchor", ""), j.optBoolean("isArchived"),
                     j.optLong("sortOrder"), j.optLong("createdAt"), j.getLong("updatedAt"), j.optLong("deletedAt"),
-                    readHabitReminderTimes(j.optJSONArray("extraReminderTimes"))).let { it.withReminderTimes(it.reminderTimes()) }
+                    readHabitReminderTimes(j.optJSONArray("extraReminderTimes")),
+                    promptNoteOnCheckIn = j.optBoolean("promptNoteOnCheckIn", false)).let { it.withReminderTimes(it.reminderTimes()) }
             }
             val logs = (o.optJSONArray("habitLogs") ?: JSONArray()).objects().map { j ->
-                HabitLog(j.getString("habitId"), j.getLong("epochDay"), j.getInt("value"), j.optString("note", ""),
+                val note = if (!j.has("note") || j.isNull("note")) "" else j.getString("note")
+                HabitLog(j.getString("habitId"), j.getLong("epochDay"), j.getInt("value"), note,
                     j.getLong("updatedAt"), j.optLong("deletedAt")).also { if (j.reqId() != it.id) throw InvalidSnapshot("Invalid habit log id") }
             }
             return Snapshot(

@@ -450,4 +450,16 @@
     <string name="notif_timed_badge">تذكير محدد بوقت</string>
     <string name="completion_sound_title">صوت الإنجاز</string>
     <string name="completion_sound_desc">تشغيل نغمة «تفتّح سهل» عند إكمال مهمة أو عادة.</string>
+    <string name="hd_prompt_note_on_checkin">طلب ملاحظة عند تسجيل الإنجاز</string>
+    <string name="habit_checked_in_msg">تم تسجيل %1$s</string>
+    <string name="habit_note_add">إضافة ملاحظة</string>
+    <string name="habit_note_edit">تعديل الملاحظة</string>
+    <string name="habit_note_clear">مسح الملاحظة</string>
+    <string name="habit_note_skip">تخطي</string>
+    <string name="habit_note_hint">كيف كان الإنجاز؟ (اختياري)</string>
+    <string name="habit_note_saved">تم حفظ الملاحظة</string>
+    <string name="habit_note_cleared">تم مسح الملاحظة</string>
+    <string name="habit_note_indicator_desc">عرض أو تعديل ملاحظة اليوم</string>
+    <string name="hd_notes_history">ملاحظات التسجيل</string>
+    <string name="hd_day_has_note">%1$s، %2$s، يحتوي على ملاحظة</string>
 </resources>

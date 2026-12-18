@@ -26,7 +26,7 @@ class TaskDb(
 ) : SQLiteOpenHelper(context, NAME, null, VERSION) {
     companion object {
         const val NAME = "sahl_tasks.db"
-        const val VERSION = 8
+        const val VERSION = 9
         private val PHASE_TWO_COLUMNS = listOf(
             "reminder_offset_min INTEGER NOT NULL DEFAULT -1",
             "recurrence_rule TEXT NOT NULL DEFAULT ''",
@@ -83,6 +83,7 @@ class TaskDb(
         addPhaseTwoColumns(db)
         createHabitTables(db)
         addHabitReminderColumn(db)
+        addHabitCheckInNoteSchema(db)
         addNotificationColumns(db)
         addOrganizationSchema(db)
         addFocusSchema(db)
@@ -98,6 +99,7 @@ class TaskDb(
         if (oldVersion < 6) addOrganizationSchema(db)
         if (oldVersion < 7) addHabitReminderColumn(db)
         if (oldVersion < 8) addFocusSchema(db)
+        if (oldVersion < 9) addHabitCheckInNoteSchema(db)
     }
 
     private fun addFocusSchema(db: SQLiteDatabase) {
@@ -147,6 +149,11 @@ class TaskDb(
 
     private fun addHabitReminderColumn(db: SQLiteDatabase) = addMissingColumns(db, "habits",
         listOf("extra_reminder_times_json TEXT NOT NULL DEFAULT '[]'"))
+
+    private fun addHabitCheckInNoteSchema(db: SQLiteDatabase) {
+        addMissingColumns(db, "habits", listOf("prompt_note_on_check_in INTEGER NOT NULL DEFAULT 0"))
+        addMissingColumns(db, "habit_logs", listOf("note TEXT NOT NULL DEFAULT ''"))
+    }
 
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
@@ -262,7 +269,8 @@ class TaskDb(
         str("weekdays_csv"), long("weekly_target").toInt(), HabitGoal.valueOf(str("goal_type")), long("target_count").toInt(),
         str("unit_label"), str("color_hex"), longOrNull("reminder_time_min")?.toInt(), str("prayer_anchor"),
         long("is_archived") != 0L, long("sort_order"), long("created_at"), long("updated_at"), long("deleted_at"),
-        FolderSyncEngine.readHabitReminderTimes(JSONArray(str("extra_reminder_times_json")))).let {
+        FolderSyncEngine.readHabitReminderTimes(JSONArray(str("extra_reminder_times_json"))),
+        promptNoteOnCheckIn = long("prompt_note_on_check_in") != 0L).let {
         it.withReminderTimes(it.reminderTimes())
     }
     private fun Cursor.toHabitLog() = HabitLog(str("habit_id"), long("epoch_day"), long("value").toInt(), str("note"), long("updated_at"), long("deleted_at"))
@@ -275,6 +283,7 @@ class TaskDb(
         put("extra_reminder_times_json", JSONArray(reminders.drop(1)).toString())
         put("prayer_anchor", h.prayerAnchor); put("is_archived", if (h.isArchived) 1 else 0)
         put("sort_order", h.sortOrder); put("created_at", h.createdAt); put("updated_at", h.updatedAt); put("deleted_at", h.deletedAt)
+        put("prompt_note_on_check_in", if (h.promptNoteOnCheckIn) 1 else 0)
     }
     private fun values(l: HabitLog) = ContentValues().apply {
         put("id", l.id); put("habit_id", l.habitId); put("epoch_day", l.epochDay); put("value", l.value)
@@ -286,6 +295,14 @@ class TaskDb(
             if (habitId == null) arrayOf(from.toString(), to.toString()) else arrayOf(from.toString(), to.toString(), habitId)) { toHabitLog() }
     fun upsert(h: Habit) { writableDatabase.insertWithOnConflict("habits", null, values(h), SQLiteDatabase.CONFLICT_REPLACE) }
     fun upsert(l: HabitLog) { writableDatabase.insertWithOnConflict("habit_logs", null, values(l), SQLiteDatabase.CONFLICT_REPLACE) }
+    /** Updates only the per-day note on an existing logged habit entry without altering its value/completion status. */
+    fun updateHabitLogNote(habitId: String, epochDay: Long, note: String?, stamp: Long): HabitLog? {
+        if (habits().none { it.id == habitId }) return null
+        val existing = habitLogs(habitId, epochDay, epochDay).firstOrNull() ?: return null
+        val updated = existing.copy(note = note?.trim().orEmpty(), updatedAt = stamp)
+        upsert(updated)
+        return updated
+    }
 
     // ------------------------------------------------------------------ reads
 
@@ -573,8 +590,14 @@ class TaskRepo private constructor(val app: Context) {
                 db.habitLogs(id).map { it.copy(updatedAt = s, deletedAt = s) })
         }
     }, done) }
-    fun setHabitLog(id: String, day: Long, value: Int, note: String = "", done: () -> Unit = {}) {
-        val s = stamp(); write({ db -> if (db.habits().any { it.id == id }) db.upsert(HabitLog(id, day, value.coerceAtLeast(0), note, s)) }, done)
+    fun setHabitLog(id: String, day: Long, value: Int, note: String? = null, done: () -> Unit = {}) {
+        val s = stamp(); write({ db -> if (db.habits().any { it.id == id }) {
+            val resolvedNote = note ?: db.habitLogs(id, day, day).firstOrNull()?.note.orEmpty()
+            db.upsert(HabitLog(id, day, value.coerceAtLeast(0), resolvedNote, s))
+        } }, done)
+    }
+    fun setHabitLogNote(id: String, day: Long, note: String?, done: () -> Unit = {}) {
+        val s = stamp(); write({ db -> db.updateHabitLogNote(id, day, note, s) }, done)
     }
     fun adjustHabitLog(id: String, day: Long, delta: Int, done: () -> Unit = {}) {
         val s = stamp(); write({ db -> if (db.habits().any { it.id == id }) {

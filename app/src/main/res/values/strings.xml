@@ -450,4 +450,16 @@
     <string name="notif_timed_badge">Timed Reminder</string>
     <string name="completion_sound_title">Completion sound</string>
     <string name="completion_sound_desc">Play the Sahl Bloom chime when completing a task or habit.</string>
+    <string name="hd_prompt_note_on_checkin">Ask for note on check-in</string>
+    <string name="habit_checked_in_msg">%1$s completed</string>
+    <string name="habit_note_add">Add note</string>
+    <string name="habit_note_edit">Edit note</string>
+    <string name="habit_note_clear">Clear note</string>
+    <string name="habit_note_skip">Skip</string>
+    <string name="habit_note_hint">How did it go? (optional)</string>
+    <string name="habit_note_saved">Note saved</string>
+    <string name="habit_note_cleared">Note cleared</string>
+    <string name="habit_note_indicator_desc">View or edit check-in note</string>
+    <string name="hd_notes_history">Check-in notes</string>
+    <string name="hd_day_has_note">%1$s, %2$s, has note</string>
 </resources>
