@@ -222,4 +222,123 @@ class HabitReminderReceiverTest {
         assertEquals(1, repo.db.habitLogs(h3.id, day, day).single().value)
         assertTrue(notifManager.activeNotifications.none { it.tag == TaskScheduler.HABIT_DIGEST_TAG })
     }
+
+    @Test fun specificDaysHabitWithoutReminderAppearsInUiAndDigestOnSunday() {
+        val app = RuntimeEnvironment.getApplication()
+        val repo = TaskRepo.get(app)
+        val notifManager = app.getSystemService(NotificationManager::class.java)
+        val zone = java.time.ZoneId.systemDefault()
+        // Sunday, December 20, 2026 (ISO DayOfWeek.SUNDAY = 7)
+        val sunday = LocalDate.of(2026, 12, 20)
+        assertEquals(java.time.DayOfWeek.SUNDAY, sunday.dayOfWeek)
+        val noon = sunday.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val day = sunday.toEpochDay()
+
+        val shampoo = Habit(
+            id = "himalaya-shampoo",
+            name = "Himalaya Shampoo",
+            frequencyType = HabitFrequency.WEEKDAYS,
+            weekdaysCsv = "7", // Sunday in ISO day-of-week
+            goalType = HabitGoal.CHECK,
+            reminderTimeMin = null,
+            sortOrder = 1,
+        )
+        val quran = Habit(
+            id = "quran-daily",
+            name = "Quran",
+            frequencyType = HabitFrequency.DAILY,
+            goalType = HabitGoal.COUNT,
+            targetCount = 10,
+            reminderTimeMin = 6 * 60,
+            sortOrder = 2,
+        )
+        val reading = Habit(
+            id = "reading-ar",
+            name = "قراءة",
+            frequencyType = HabitFrequency.DAILY,
+            goalType = HabitGoal.CHECK,
+            reminderTimeMin = 7 * 60,
+            sortOrder = 3,
+        )
+        val mondayOnly = Habit(
+            id = "monday-only",
+            name = "Monday Stretch",
+            frequencyType = HabitFrequency.WEEKDAYS,
+            weekdaysCsv = "1",
+            sortOrder = 4,
+        )
+        val archivedSunday = Habit(
+            id = "archived-sun",
+            name = "Archived Sunday",
+            frequencyType = HabitFrequency.WEEKDAYS,
+            weekdaysCsv = "7",
+            isArchived = true,
+            sortOrder = 5,
+        )
+        val completedSunday = Habit(
+            id = "completed-sun",
+            name = "Completed Sunday",
+            frequencyType = HabitFrequency.WEEKDAYS,
+            weekdaysCsv = "7",
+            sortOrder = 6,
+        )
+        val allHabits = listOf(shampoo, quran, reading, mondayOnly, archivedSunday, completedSunday)
+        val logs = listOf(HabitLog(completedSunday.id, day, 1, "", noon))
+        allHabits.forEach { repo.db.upsert(it) }
+        logs.forEach { repo.db.upsert(it) }
+
+        val uiScheduledIds = HabitEngine.partitionForDay(
+            allHabits.filter { !it.isArchived }, logs, sunday, sunday, zone,
+        ).scheduled.filter { !HabitEngine.isCompletedForDate(it.habit, logs.associateBy { l -> l.habitId }, sunday) }.map { it.habit.id }
+        val digestIds = TaskScheduler.dueHabitsForDigest(allHabits, logs, noon, zone, emptyList(), emptySet()).map { it.id }
+
+        val expectedIds = listOf(shampoo.id, quran.id, reading.id)
+        assertEquals(expectedIds, uiScheduledIds)
+        assertEquals(expectedIds, digestIds)
+
+        TaskScheduler.refresh(app, repo.db, updateWidgets = false, now = noon)
+        val digest = notifManager.activeNotifications.single { it.tag == TaskScheduler.HABIT_DIGEST_TAG }.notification
+        assertEquals(3, digest.actions.size)
+        assertTrue(digest.actions[0].title.toString().contains("Himalaya Shampoo"))
+        assertTrue(digest.actions[1].title.toString().contains("Quran"))
+        assertTrue(digest.actions[2].title.toString().contains("قراءة"))
+
+        // Ticking Himalaya Shampoo via its notification Done action removes it immediately and refreshes count to 2.
+        val doneShampoo = shadowOf(digest.actions[0].actionIntent).savedIntent
+        assertEquals(day, doneShampoo.getLongExtra(TaskReminderReceiver.EXTRA_EPOCH_DAY, -1L))
+        val afterManualComplete = TaskScheduler.dueHabitsForDigest(
+            allHabits,
+            logs + HabitLog(shampoo.id, day, 1, "", noon + 1),
+            noon + 1,
+            zone,
+            emptyList(),
+            emptySet(),
+        ).map { it.id }
+        assertEquals(listOf(quran.id, reading.id), afterManualComplete)
+    }
+
+    @Test fun specificDaysMappingMatchesAllSevenDaysBetweenUiAndDigest() {
+        val zone = java.time.ZoneId.systemDefault()
+        // Dec 14, 2026 (Mon=1) through Dec 20, 2026 (Sun=7)
+        for (isoDay in 1..7) {
+            val date = LocalDate.of(2026, 12, 13 + isoDay)
+            assertEquals(isoDay, date.dayOfWeek.value)
+            val habit = Habit(
+                id = "day-$isoDay",
+                name = "Day $isoDay",
+                frequencyType = HabitFrequency.WEEKDAYS,
+                weekdaysCsv = isoDay.toString(),
+            )
+            val now = date.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+            assertTrue(HabitEngine.scheduled(habit, date))
+            assertEquals(listOf(habit.id), HabitEngine.partitionForDay(listOf(habit), emptyList(), date, date, zone).scheduled.map { it.habit.id })
+            assertEquals(listOf(habit.id), TaskScheduler.dueHabitsForDigest(listOf(habit), emptyList(), now, zone, emptyList(), emptySet()).map { it.id })
+
+            val nextDate = date.plusDays(1)
+            val nextNow = nextDate.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+            assertFalse(HabitEngine.scheduled(habit, nextDate))
+            assertTrue(HabitEngine.partitionForDay(listOf(habit), emptyList(), nextDate, nextDate, zone).scheduled.isEmpty())
+            assertTrue(TaskScheduler.dueHabitsForDigest(listOf(habit), emptyList(), nextNow, zone, emptyList(), emptySet()).isEmpty())
+        }
+    }
 }

@@ -142,7 +142,7 @@ object TaskScheduler {
         val boundary = broadcast(context, TaskReminderReceiver.BOUNDARY)
         val hasWidgets = if (updateWidgets) TasksWidgetProvider.refresh(context, db) else TasksWidgetProvider.hasWidgets(context)
         val hasHabitWidgets = if (updateWidgets) HabitsWidgetProvider.refresh(context, db) else HabitsWidgetProvider.hasWidgets(context)
-        val boundaryDay = if (hasWidgets || hasHabitWidgets || NotificationHelper.statusBarEnabled(context) || queryPrayers || db.habits().any { !it.isArchived && (it.prayerAnchor.isNotEmpty() || it.reminderTimes().isNotEmpty()) }) day + 1 else anchorDay?.minus(1)
+        val boundaryDay = if (hasWidgets || hasHabitWidgets || NotificationHelper.statusBarEnabled(context) || queryPrayers || db.habits().any { !it.isArchived && it.deletedAt == 0L }) day + 1 else anchorDay?.minus(1)
         val midnight = boundaryDay?.let { runCatching { LocalDate.ofEpochDay(it).atStartOfDay(zone).toInstant().toEpochMilli() }.getOrNull() }
         if (midnight != null) manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, midnight, boundary)
         else manager.cancel(boundary)
@@ -313,7 +313,6 @@ object TaskScheduler {
         if (habit.isArchived || habit.deletedAt != 0L) return emptyMap()
         val times = habit.reminderTimes()
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val weekdays = habit.weekdaysCsv.split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
         val alarms = mutableMapOf<Int, Long>()
         val prayer = habitPrayerAnchor(habit)
         val slotCount = times.size + if (prayer != null) 1 else 0
@@ -321,7 +320,7 @@ object TaskScheduler {
             if (alarms.size == slotCount) break
             val date = today.plusDays(offset.toLong())
             if (offset == 0 && completedToday) continue
-            if (habit.frequencyType == HabitFrequency.WEEKDAYS && date.dayOfWeek.value !in weekdays) continue
+            if (!HabitEngine.scheduled(habit, date)) continue
             val fixed = times.map { date.atStartOfDay().plusMinutes(it.toLong()).atZone(zone).toInstant().toEpochMilli() }
             fixed.forEachIndexed { slot, at ->
                 if (at > now) alarms.putIfAbsent(slot, at)
@@ -387,16 +386,7 @@ object TaskScheduler {
         postedToday: Set<String>,
     ): List<Habit> {
         val todayDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val day = todayDate.toEpochDay()
-        val todayLogs = logs.filter { it.epochDay == day && it.deletedAt == 0L }.associateBy { it.habitId }
-        return habits
-            .filter { habit ->
-                if (habit.isArchived || habit.deletedAt != 0L) return@filter false
-                if (!HabitEngine.scheduled(habit, todayDate)) return@filter false
-                val target = if (habit.goalType == HabitGoal.CHECK) 1 else habit.targetCount.coerceAtLeast(1)
-                val done = (todayLogs[habit.id]?.value ?: 0) >= target
-                !done && (hasDueHabitReminderToday(habit, now, zone, prayers) || habit.id in postedToday)
-            }
+        return HabitEngine.dueIncompleteForDate(habits, logs, todayDate)
             .sortedWith(
                 compareBy<Habit>({ it.sortOrder }, { it.reminderTimes().firstOrNull() ?: Int.MAX_VALUE }, { it.name }),
             )
@@ -480,7 +470,7 @@ object TaskScheduler {
         if (digestHabits.isEmpty()) {
             notifications.cancel(HABIT_DIGEST_TAG, HABIT_DIGEST_ID)
         } else {
-            val hasNewDue = digestHabits.any { it.id !in postedToday }
+            val hasNewDue = digestHabits.any { it.id !in postedToday && hasDueHabitReminderToday(it, now, zone, prayers) }
             if (postHabitDigest(context, digestHabits, logs, day, silent = !hasNewDue)) {
                 postedToday.addAll(digestHabits.map { it.id })
             }
