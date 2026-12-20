@@ -78,23 +78,39 @@ object HabitEngine {
     internal fun startDate(h: Habit, zone: ZoneId = ZoneId.systemDefault()): LocalDate? =
         if (h.createdAt > 0L) Instant.ofEpochMilli(h.createdAt).atZone(zone).toLocalDate() else null
 
+    internal fun weekdaysOf(h: Habit): Set<Int> =
+        h.weekdaysCsv.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..7 }.toSet()
+
     internal fun isNonDaily(h: Habit): Boolean {
         if (h.frequencyType != HabitFrequency.WEEKDAYS) return false
-        val days = h.weekdaysCsv.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..7 }.toSet()
+        val days = weekdaysOf(h)
         return days.isNotEmpty() && days.size < 7
     }
 
     internal fun scheduled(h: Habit, date: LocalDate): Boolean = when (h.frequencyType) {
         HabitFrequency.DAILY, HabitFrequency.WEEKLY_TARGET -> true
-        HabitFrequency.WEEKDAYS -> date.dayOfWeek.value in h.weekdaysCsv.split(',').mapNotNull { it.trim().toIntOrNull() }
+        HabitFrequency.WEEKDAYS -> date.dayOfWeek.value in weekdaysOf(h)
     }
     internal fun scheduled(h: Habit, epochDay: Long): Boolean = scheduled(h, LocalDate.ofEpochDay(epochDay))
+    internal fun targetCount(h: Habit): Int =
+        if (h.goalType == HabitGoal.CHECK) 1 else h.targetCount.coerceAtLeast(1)
+    internal fun isCompletedForDate(h: Habit, logsByHabit: Map<String, HabitLog>, date: LocalDate): Boolean {
+        val log = logsByHabit[h.id] ?: return false
+        return log.epochDay == date.toEpochDay() && log.deletedAt == 0L && log.value >= targetCount(h)
+    }
+    internal fun isDueIncompleteForDate(h: Habit, logsByHabit: Map<String, HabitLog>, date: LocalDate): Boolean =
+        !h.isArchived && h.deletedAt == 0L && scheduled(h, date) && !isCompletedForDate(h, logsByHabit, date)
+    internal fun dueIncompleteForDate(habits: List<Habit>, logs: List<HabitLog>, date: LocalDate): List<Habit> {
+        val day = date.toEpochDay()
+        val todayLogs = logs.filter { it.epochDay == day && it.deletedAt == 0L }.associateBy { it.habitId }
+        return habits.filter { isDueIncompleteForDate(it, todayLogs, date) }
+    }
     internal fun isScheduledIndicator(h: Habit, date: LocalDate, status: HabitDayStatus, start: LocalDate?): Boolean {
         if (status == HabitDayStatus.DONE || status == HabitDayStatus.PARTIAL || status == HabitDayStatus.MISSED) return false
         if (start != null && date < start) return false
         return scheduled(h, date)
     }
-    private fun done(h: Habit, value: Int) = value >= if (h.goalType == HabitGoal.CHECK) 1 else h.targetCount.coerceAtLeast(1)
+    private fun done(h: Habit, value: Int) = value >= targetCount(h)
     private fun week(date: LocalDate): LocalDate = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     private fun values(logs: List<HabitLog>, id: String): Map<Long, Int> = logs.filter { it.habitId == id && it.deletedAt == 0L }.associate { it.epochDay to it.value }
     private fun status(h: Habit, date: LocalDate, today: LocalDate, values: Map<Long, Int>, start: LocalDate?): HabitDayStatus {
