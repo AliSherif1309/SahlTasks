@@ -91,6 +91,7 @@ class SettingsActivity : SahlActivity() {
 
         body.addView(completionSoundCard(), SahlUi.lp(bottom = dp(12)))
         body.addView(statusBarCard(), SahlUi.lp(bottom = dp(12)))
+        body.addView(overdueSortOrderCard(), SahlUi.lp(bottom = dp(12)))
         body.addView(briefingCard(), SahlUi.lp(bottom = dp(16)))
 
         // ---- Folder Sync ----
@@ -261,6 +262,78 @@ class SettingsActivity : SahlActivity() {
             })
             card.addView(SahlUi.label(this, getString(R.string.status_bar_desc), p, 12.5f, color = p.muted),
                 SahlUi.lp(start = dp(10), end = dp(10), bottom = dp(6)))
+            SahlUi.applyFont(card)
+        }
+        render()
+        return card
+    }
+
+    private fun overdueSortOrderCard(): LinearLayout {
+        val sahlBgDark = 0xFF091E18.toInt()
+        val sahlSurfaceDark = 0xFF0E2A22.toInt()
+        val sahlGold = 0xFFE5BC54.toInt()
+        val cardBg = if (p.dark) sahlSurfaceDark else p.surface
+        val cardBorder = if (p.dark) 0xFF1F3F36.toInt() else p.ring
+        val trackBg = if (p.dark) sahlBgDark else p.surfaceAlt
+        val accent = if (p.dark) sahlGold else p.green
+        val selectedTextColor = if (p.dark) sahlBgDark else android.graphics.Color.WHITE
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = SahlUi.shape(cardBg, dp(18), dp(1), cardBorder)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        fun render() {
+            val current = SahlUi.overdueSortOrderPref(this)
+            card.removeAllViews()
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            header.addView(SahlUi.icon(this, R.drawable.ic_sort, accent, 22), SahlUi.lp(dp(22), dp(22), end = dp(10)))
+            header.addView(SahlUi.label(this, getString(R.string.overdue_sort_title), p, 15.5f, bold = true),
+                SahlUi.lp(0, WRAP_CONTENT, 1f))
+            card.addView(header, SahlUi.lp(bottom = dp(4)))
+            card.addView(SahlUi.label(this, getString(R.string.overdue_sort_desc), p, 12.5f, color = p.muted),
+                SahlUi.lp(bottom = dp(10)))
+            val track = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                background = SahlUi.shape(trackBg, dp(14), dp(1), cardBorder)
+            }
+            fun segment(order: OverdueSortOrder, labelRes: Int): TextView {
+                val selected = current == order
+                val r = dp(10)
+                return TextView(this).apply {
+                    text = getString(labelRes)
+                    textSize = 13.5f
+                    setTypeface(typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                    gravity = Gravity.CENTER
+                    minHeight = dp(38)
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    setTextColor(if (selected) selectedTextColor else p.ink)
+                    background = SahlUi.ripple(
+                        if (selected) SahlUi.shape(accent, r) else null,
+                        accent,
+                        r,
+                    )
+                    isClickable = true
+                    isFocusable = true
+                    isSelected = selected
+                    contentDescription = text
+                    setOnClickListener {
+                        if (SahlUi.overdueSortOrderPref(this@SettingsActivity) != order) {
+                            SahlUi.setOverdueSortOrderPref(this@SettingsActivity, order)
+                            TaskScheduler.requestRefresh(this@SettingsActivity)
+                            render()
+                        }
+                    }
+                }
+            }
+            track.addView(segment(OverdueSortOrder.CLOSEST_FIRST, R.string.overdue_sort_closest),
+                SahlUi.lp(0, WRAP_CONTENT, 1f, end = dp(4)))
+            track.addView(segment(OverdueSortOrder.OLDEST_FIRST, R.string.overdue_sort_oldest),
+                SahlUi.lp(0, WRAP_CONTENT, 1f))
+            card.addView(track, SahlUi.lp())
             SahlUi.applyFont(card)
         }
         render()

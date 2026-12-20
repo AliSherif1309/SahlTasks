@@ -15,7 +15,7 @@ android {
         applicationId = "com.sahl.tasks"
         minSdk = 26
         targetSdk = 35
-        val run = (System.getenv("GITHUB_RUN_NUMBER") ?: "217").toInt()
+        val run = (System.getenv("GITHUB_RUN_NUMBER") ?: "218").toInt()
         versionCode = run
         versionName = "1.$run"
     }
