@@ -466,4 +466,8 @@
     <string name="habit_note_indicator_desc">View or edit check-in note</string>
     <string name="hd_notes_history">Check-in notes</string>
     <string name="hd_day_has_note">%1$s, %2$s, has note</string>
+    <string name="overdue_sort_title">Overdue Tasks Order</string>
+    <string name="overdue_sort_desc">Choose whether recently missed or oldest overdue tasks appear first in your list and persistent notification.</string>
+    <string name="overdue_sort_closest">Closest first</string>
+    <string name="overdue_sort_oldest">Oldest first</string>
 </resources>

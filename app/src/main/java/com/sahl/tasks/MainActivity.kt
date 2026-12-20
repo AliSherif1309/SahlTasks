@@ -4,6 +4,7 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.view.inputmethod.InputMethodManager
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Paint
@@ -429,6 +430,20 @@ class MainActivity : SahlActivity() {
         if (requestCode == NotificationHelper.PERMISSION_REQUEST) TaskScheduler.requestRefresh(this)
     }
 
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == SahlUi.PREF_OVERDUE_SORT_ORDER) renderList()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        SahlUi.prefs(this).registerOnSharedPreferenceChangeListener(prefsListener)
+    }
+
+    override fun onStop() {
+        SahlUi.prefs(this).unregisterOnSharedPreferenceChangeListener(prefsListener)
+        super.onStop()
+    }
+
     override fun onPause() {
         updates.onPause()
         super.onPause()
@@ -557,7 +572,7 @@ class MainActivity : SahlActivity() {
         val today = Fmt.today()
         val view = if (matrixOpen || calendarOpen) SmartView.ALL else currentView
         val filtered = allTasks.filter { TaskRules.isVisibleIn(it, view, currentListId, today) && TaskRules.matches(it, searchQuery) }
-        visibleTasks = TaskRules.sort(filtered, sortMode, view)
+        visibleTasks = TaskRules.sort(filtered, sortMode, view, today, SahlUi.overdueSortOrderPref(this))
         val lostSelection = selectedTaskIds.retainAll(visibleTasks.mapTo(hashSetOf()) { it.id })
         if (lostSelection) renderHeader()
         renderBatchBar()

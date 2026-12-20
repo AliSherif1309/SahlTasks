@@ -77,10 +77,22 @@ object SahlUi {
 
     fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    const val PREF_OVERDUE_SORT_ORDER = "overdue_sort_order"
+
     /** "system" | "en" | "ar". */
     fun langPref(c: Context): String = prefs(c).getString("lang", "system") ?: "system"
     /** "system" | "light" | "dark". */
     fun themePref(c: Context): String = prefs(c).getString("theme", "system") ?: "system"
+
+    fun overdueSortOrderPref(c: Context): OverdueSortOrder =
+        when (prefs(c).getString(PREF_OVERDUE_SORT_ORDER, OverdueSortOrder.CLOSEST_FIRST.name)) {
+            OverdueSortOrder.OLDEST_FIRST.name -> OverdueSortOrder.OLDEST_FIRST
+            else -> OverdueSortOrder.CLOSEST_FIRST
+        }
+
+    fun setOverdueSortOrderPref(c: Context, order: OverdueSortOrder) {
+        prefs(c).edit().putString(PREF_OVERDUE_SORT_ORDER, order.name).apply()
+    }
 
     /** Wraps a base context with the in-app language override (used from attachBaseContext). */
     fun localize(base: Context): Context {

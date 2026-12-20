@@ -466,4 +466,8 @@
     <string name="habit_note_indicator_desc">عرض أو تعديل ملاحظة اليوم</string>
     <string name="hd_notes_history">ملاحظات التسجيل</string>
     <string name="hd_day_has_note">%1$s، %2$s، يحتوي على ملاحظة</string>
+    <string name="overdue_sort_title">ترتيب المهام المتأخرة</string>
+    <string name="overdue_sort_desc">اختر ما إذا كانت المهام المتأخرة حديثًا أو الأقدم تظهر أولًا في القائمة والإشعار المثبّت.</string>
+    <string name="overdue_sort_closest">الأقرب أولًا</string>
+    <string name="overdue_sort_oldest">الأقدم أولًا</string>
 </resources>

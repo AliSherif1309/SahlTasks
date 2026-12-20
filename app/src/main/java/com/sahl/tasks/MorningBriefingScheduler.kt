@@ -172,7 +172,13 @@ internal object MorningBriefingScheduler {
         val empty get() = todayCount == 0 && overdue == 0 && habits == 0
     }
 
-    fun summarize(date: LocalDate, tasks: List<Task>, habits: List<Habit>, logs: List<HabitLog>): Summary {
+    fun summarize(
+        date: LocalDate,
+        tasks: List<Task>,
+        habits: List<Habit>,
+        logs: List<HabitLog>,
+        overdueOrder: OverdueSortOrder = OverdueSortOrder.CLOSEST_FIRST,
+    ): Summary {
         val day = date.toEpochDay()
         val due = tasks.filter { TaskRules.isVisibleIn(it, SmartView.TODAY, null, day) }
         val today = due.filter { it.dueDateEpochDay == day }.sortedWith(
@@ -182,7 +188,7 @@ internal object MorningBriefingScheduler {
                 .thenByDescending { it.priority }
                 .thenBy { it.sortOrder },
         )
-        val overdue = TaskRules.sort(due.filter { it.dueDateEpochDay != day }, SortMode.DUE, SmartView.TODAY)
+        val overdue = due.filter { it.dueDateEpochDay != day }.sortedWith(TaskRules.overdueComparator(overdueOrder))
         val remaining = habits.count { HabitEngine.remainsToday(it, logs, date) }
         return Summary(today.size, overdue.size, remaining, today.map { it.title }, overdue.map { it.title })
     }
@@ -190,7 +196,13 @@ internal object MorningBriefingScheduler {
     fun preview(context: Context, db: TaskDb, allowEmpty: Boolean = true): Boolean {
         if (!TaskScheduler.canNotify(context)) return false
         val date = LocalDate.now()
-        val summary = summarize(date, db.tasks(), db.habits(), db.habitLogs(from = date.toEpochDay() - 6, to = date.toEpochDay()))
+        val summary = summarize(
+            date,
+            db.tasks(),
+            db.habits(),
+            db.habitLogs(from = date.toEpochDay() - 6, to = date.toEpochDay()),
+            SahlUi.overdueSortOrderPref(context),
+        )
         if (summary.empty && !allowEmpty) return false
         val localized = SahlUi.localize(context)
         val manager = context.getSystemService(NotificationManager::class.java)

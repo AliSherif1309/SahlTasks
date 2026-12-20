@@ -154,6 +154,8 @@ enum class SmartView { INBOX, TODAY, NEXT7, ALL, OVERDUE, HIGH_PRIORITY, COMPLET
 
 enum class SortMode { DUE, PRIORITY, MANUAL }
 
+enum class OverdueSortOrder { CLOSEST_FIRST, OLDEST_FIRST }
+
 const val DEFAULT_LIST_COLOR = "#1E8A70"
 
 /** Palette offered when creating/editing a list (emerald, gold and calm companions). */
@@ -216,10 +218,61 @@ object TaskRules {
         return t.title.contains(q, true) || t.notes.contains(q, true) || t.tagsCsv.contains(q.removePrefix("#"), true)
     }
 
-    fun sort(tasks: List<Task>, mode: SortMode, view: SmartView): List<Task> {
+    private fun dueBucket(dueDateEpochDay: Long?, today: Long): Int = when {
+        dueDateEpochDay == null -> 3
+        dueDateEpochDay == today -> 0
+        dueDateEpochDay < today -> 1
+        else -> 2
+    }
+
+    private fun dueDayKey(dueDateEpochDay: Long?, today: Long, overdueOrder: OverdueSortOrder): Long {
+        val day = dueDateEpochDay ?: return Long.MAX_VALUE
+        return when {
+            day == today -> 0L
+            day < today -> when (overdueOrder) {
+                OverdueSortOrder.CLOSEST_FIRST -> -day
+                OverdueSortOrder.OLDEST_FIRST -> day
+            }
+            else -> day
+        }
+    }
+
+    /** Shared comparator for overdue tasks: closest-first (due date desc) or oldest-first (due date asc). */
+    fun overdueComparator(order: OverdueSortOrder = OverdueSortOrder.CLOSEST_FIRST): Comparator<Task> {
+        val byDay = when (order) {
+            OverdueSortOrder.CLOSEST_FIRST -> compareByDescending<Task> { it.dueDateEpochDay ?: Long.MIN_VALUE }
+            OverdueSortOrder.OLDEST_FIRST -> compareBy<Task> { it.dueDateEpochDay ?: Long.MAX_VALUE }
+        }
+        return compareByDescending<Task> { it.isPinnedToTop }
+            .then(byDay)
+            .thenBy { it.dueTimeMin ?: Int.MAX_VALUE }
+            .thenByDescending { it.priority }
+            .thenBy { it.sortOrder }
+    }
+
+    /** Shared due-date comparator keeping due-today tasks above overdue tasks, then future, then undated. */
+    fun dueComparator(
+        today: Long,
+        overdueOrder: OverdueSortOrder = OverdueSortOrder.CLOSEST_FIRST,
+    ): Comparator<Task> = compareBy<Task>(
+        { dueBucket(it.dueDateEpochDay, today) },
+        { dueDayKey(it.dueDateEpochDay, today, overdueOrder) },
+        { it.dueTimeMin ?: Int.MAX_VALUE },
+    )
+
+    fun sort(
+        tasks: List<Task>,
+        mode: SortMode,
+        view: SmartView,
+        today: Long = Fmt.today(),
+        overdueOrder: OverdueSortOrder = OverdueSortOrder.CLOSEST_FIRST,
+    ): List<Task> {
         if (view == SmartView.COMPLETED) return tasks.sortedByDescending { it.completedAt }
         if (view == SmartView.TRASH) return tasks.sortedByDescending { it.trashedAt }
-        val due = compareBy<Task>({ it.dueDateEpochDay ?: Long.MAX_VALUE }, { it.dueTimeMin ?: Int.MAX_VALUE })
+        if (view == SmartView.OVERDUE && mode == SortMode.DUE) {
+            return tasks.sortedWith(overdueComparator(overdueOrder))
+        }
+        val due = dueComparator(today, overdueOrder)
         val cmp = when (mode) {
             SortMode.DUE -> due.thenByDescending { it.priority }.thenBy { it.sortOrder }
             SortMode.PRIORITY -> compareByDescending<Task> { it.priority }.then(due).thenBy { it.sortOrder }

@@ -98,7 +98,7 @@ class ProNotificationsTest {
         val logs = listOf(HabitLog("finished", today, 1), HabitLog("weekly", today - 1, 1))
         val summary = MorningBriefingScheduler.summarize(day, tasks + overdue + older + overdue.copy(isCompleted = true), habits, logs)
         assertEquals(MorningBriefingScheduler.Summary(4, 2, 1, tasks.map { it.title },
-            listOf(older.title, overdue.title)), summary)
+            listOf(overdue.title, older.title)), summary)
         assertFalse(summary.empty)
         assertTrue(MorningBriefingScheduler.summarize(day, emptyList(), emptyList(), emptyList()).empty)
 
@@ -107,13 +107,13 @@ class ProNotificationsTest {
             Configuration(app.resources.configuration).apply { setLocale(Locale.forLanguageTag(lang)) })
         val en = localized("en")
         val enTail = listOf("Tasks due today: 4") + tasks.map { it.title } + "Habits remaining today: 1"
-        assertEquals(listOf("Overdue: Older task", "Overdue: Past due") + enTail,
+        assertEquals(listOf("Overdue: Past due", "Overdue: Older task") + enTail,
             NotificationHelper.briefingLines(en, summary, true))
         assertEquals(listOf("Overdue: 2") + enTail, NotificationHelper.briefingLines(en, summary, false))
         val ar = localized("ar")
         val arTail = listOf("المهام المستحقة اليوم: ${Fmt.number(ar, 4)}") + tasks.map { it.title } +
             "العادات المتبقية اليوم: ${Fmt.number(ar, 1)}"
-        assertEquals(listOf("متأخرة: Older task", "متأخرة: Past due") + arTail,
+        assertEquals(listOf("متأخرة: Past due", "متأخرة: Older task") + arTail,
             NotificationHelper.briefingLines(ar, summary, true))
         assertEquals(listOf("المهام المتأخرة: ${Fmt.number(ar, 2)}") + arTail,
             NotificationHelper.briefingLines(ar, summary, false))
@@ -124,7 +124,7 @@ class ProNotificationsTest {
             assertEquals(1, hidden.overflow)
             assertEquals(listOf(R.drawable.dot_sahl_coral, R.drawable.dot_sahl_coral,
                 R.drawable.dot_sahl_emerald, R.drawable.dot_sahl_emerald, R.drawable.dot_sahl_gold), shown.rows.map { it.dot })
-            assertEquals(context.getString(R.string.briefing_overdue_task, older.title), shown.rows.first().text)
+            assertEquals(context.getString(R.string.briefing_overdue_task, overdue.title), shown.rows.first().text)
             assertEquals(context.getString(R.string.briefing_overdue_count, Fmt.number(context, 2)), hidden.rows.first().text)
             assertFalse(hidden.rows.any { it.text.contains(older.title) || it.text.contains(overdue.title) })
             assertEquals(context.getString(R.string.briefing_habits_count, Fmt.number(context, 1)), shown.rows.last().text)

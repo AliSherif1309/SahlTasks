@@ -194,10 +194,12 @@ class PremiumFeaturesTest {
             assertEquals(android.view.View.VISIBLE, expandedView.findViewById<android.view.View>(R.id.sahl_sb_row_2).visibility)
             assertEquals(android.view.View.VISIBLE, expandedView.findViewById<android.view.View>(R.id.sahl_sb_row_3).visibility)
             assertEquals(android.view.View.VISIBLE, expandedView.findViewById<android.view.View>(R.id.sahl_sb_more).visibility)
-            assertEquals("صلة رحم", expandedView.findViewById<android.widget.TextView>(R.id.sahl_sb_title_1).text.toString())
+            assertEquals("Submit report", expandedView.findViewById<android.widget.TextView>(R.id.sahl_sb_title_1).text.toString())
+            assertEquals("Read book", expandedView.findViewById<android.widget.TextView>(R.id.sahl_sb_title_2).text.toString())
+            assertEquals("Pay bill", expandedView.findViewById<android.widget.TextView>(R.id.sahl_sb_title_3).text.toString())
 
             val collapsedView = notif.contentView.apply(app, android.widget.FrameLayout(app))
-            assertEquals("صلة رحم", collapsedView.findViewById<android.widget.TextView>(R.id.sahl_sb_next_title).text.toString())
+            assertEquals("Submit report", collapsedView.findViewById<android.widget.TextView>(R.id.sahl_sb_next_title).text.toString())
 
             NotificationHelper.setStatusBarEnabled(app, false)
         }

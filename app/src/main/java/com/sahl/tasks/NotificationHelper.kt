@@ -307,7 +307,11 @@ internal object NotificationHelper {
     )
 
     /** Orders Today/Digest items so due-today (and recurring) tasks are never buried under overdue backlog. */
-    internal fun prioritizeTodayDigestTasks(openTasks: List<Task>, today: Long): List<Task> {
+    internal fun prioritizeTodayDigestTasks(
+        openTasks: List<Task>,
+        today: Long,
+        overdueOrder: OverdueSortOrder = OverdueSortOrder.CLOSEST_FIRST,
+    ): List<Task> {
         val visible = openTasks.filter { TaskRules.isVisibleIn(it, SmartView.TODAY, null, today) }
         val todayComparator = compareByDescending<Task> { it.isPinnedToTop }
             .thenByDescending { it.recurrenceRule.isNotEmpty() }
@@ -315,7 +319,8 @@ internal object NotificationHelper {
             .thenByDescending { it.priority }
             .thenBy { it.sortOrder }
         val dueToday = visible.filter { it.dueDateEpochDay == today }.sortedWith(todayComparator)
-        val overdue = TaskRules.sort(visible.filter { (it.dueDateEpochDay ?: today) < today }, SortMode.DUE, SmartView.TODAY)
+        val overdue = visible.filter { (it.dueDateEpochDay ?: today) < today }
+            .sortedWith(TaskRules.overdueComparator(overdueOrder))
         return dueToday + overdue
     }
 
@@ -335,7 +340,8 @@ internal object NotificationHelper {
         manager.createNotificationChannel(NotificationChannel(
             PINNED_CHANNEL, localized.getString(R.string.pin_channel), NotificationManager.IMPORTANCE_LOW,
         ))
-        val dueToday = prioritizeTodayDigestTasks(openTasks, today)
+        val overdueOrder = SahlUi.overdueSortOrderPref(context)
+        val dueToday = prioritizeTodayDigestTasks(openTasks, today, overdueOrder)
         val overdueCount = dueToday.count { (it.dueDateEpochDay ?: today) < today }
         val todayOnlyCount = dueToday.size - overdueCount
         val doneToday = completedToday.coerceAtLeast(0)
@@ -353,7 +359,7 @@ internal object NotificationHelper {
         val taskSig = topTasks.joinToString("|") {
             "${it.id}:${it.title}:${it.dueDateEpochDay}:${it.dueTimeMin}:${it.priority}:${it.prayerAnchor}"
         }
-        val presentation = "statusbar2:${localized.resources.configuration.locales.toLanguageTags()}:$doneToday:$overdueCount:$todayOnlyCount:${dueToday.size}:$taskSig"
+        val presentation = "statusbar2:${localized.resources.configuration.locales.toLanguageTags()}:${overdueOrder.name}:$doneToday:$overdueCount:$todayOnlyCount:${dueToday.size}:$taskSig"
         if (!force) {
             val existing = manager.activeNotifications.firstOrNull { it.id == STATUS_BAR_ID && it.tag == null }?.notification?.extras
             if (existing != null && existing.getCharSequence(Notification.EXTRA_TITLE) == title &&
