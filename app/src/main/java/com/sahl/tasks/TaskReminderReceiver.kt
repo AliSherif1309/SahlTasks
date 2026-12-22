@@ -93,7 +93,13 @@ class TaskReminderReceiver : BroadcastReceiver() {
                 }
                 SNOOZE_15, SNOOZE_60 -> TaskScheduler.snooze(repo.app, db, requireNotNull(id), if (action == SNOOZE_15) 15 else 60)
             }
-            repo.refreshSurfaces(db, action == REMINDER)
+            val isRolloverRefresh = action == BOUNDARY || action in reschedule
+            repo.refreshSurfaces(
+                db,
+                alarmFired = action == REMINDER,
+                forceStatusBar = isRolloverRefresh,
+                silentRollover = isRolloverRefresh,
+            )
         }, {
             try {
                 if (action == COMPLETE || action == HABIT_DONE || action == UNPIN) FolderSyncManager.get(repo.app).scheduleExport()

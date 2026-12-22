@@ -576,8 +576,23 @@ class TaskRepo private constructor(val app: Context) {
             done()
         })
 
-    fun refreshSurfaces(db: TaskDb, alarmFired: Boolean = false, updateWidgets: Boolean = true) {
-        runCatching { TaskScheduler.refresh(app, db, alarmFired, updateWidgets) }.onFailure {
+    fun refreshSurfaces(
+        db: TaskDb,
+        alarmFired: Boolean = false,
+        updateWidgets: Boolean = true,
+        forceStatusBar: Boolean = false,
+        silentRollover: Boolean = false,
+    ) {
+        runCatching {
+            TaskScheduler.refresh(
+                app,
+                db,
+                alarmFired,
+                updateWidgets,
+                forceStatusBar = forceStatusBar,
+                silentRollover = silentRollover,
+            )
+        }.onFailure {
             Log.w("SahlTasks", "Could not refresh reminders or widgets", it)
         }
     }

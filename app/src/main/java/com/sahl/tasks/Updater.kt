@@ -23,10 +23,12 @@ import java.util.concurrent.Executors
 object Updater {
     private const val REPO = "AliSherif1309/SahlTasks"
     private const val ENDPOINT = "https://api.github.com/repos/$REPO/releases/latest"
+    internal const val WEB_LATEST_URL = "https://github.com/$REPO/releases/latest"
     private const val LIMIT = 100L * 1024 * 1024
     const val INTERVAL = 24L * 60 * 60 * 1000
     private val worker = Executors.newSingleThreadExecutor()
     data class Release(val tag: String, val apk: String, val page: String, val notes: String)
+    internal data class HttpResponse(val code: Int, val body: String = "", val location: String? = null, val finalUrl: String? = null)
 
     fun compareVersions(left: String, right: String): Int? {
         fun parse(s: String): List<Int>? {
@@ -68,6 +70,27 @@ object Updater {
     fun automatic(c: Context) = prefs(c).getBoolean("automatic", true)
     fun setAutomatic(c: Context, value: Boolean) { prefs(c).edit().putBoolean("automatic", value).apply() }
 
+    internal fun parseTagFromReleaseUrl(url: String): String? {
+        val marker = "/releases/tag/"
+        val idx = url.indexOf(marker)
+        if (idx < 0) return null
+        val raw = url.substring(idx + marker.length)
+            .substringBefore('?')
+            .substringBefore('#')
+            .substringBefore('/')
+            .trim()
+        return raw.takeIf { it.isNotEmpty() && compareVersions(it, it) != null }
+    }
+
+    internal fun buildReleaseFromTag(tag: String): Release {
+        require(compareVersions(tag, tag) != null)
+        val normalized = tag.removePrefix("v").removePrefix("V")
+        val expected = "SahlTasks-v$normalized.apk"
+        val apk = "https://github.com/$REPO/releases/download/$tag/$expected"
+        require(validAsset(apk))
+        return Release(tag, apk, "https://github.com/$REPO/releases/tag/$tag", "")
+    }
+
     private fun connection(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
         instanceFollowRedirects = false
         connectTimeout = 8000; readTimeout = 8000
@@ -75,18 +98,70 @@ object Updater {
         setRequestProperty("User-Agent", "SahlTasks-Android")
     }
 
-    private fun fetch(): Release {
-        val c = connection(ENDPOINT)
-        try {
-            if (c.responseCode != 200) throw IOException("Release check failed")
-            val bytes = c.inputStream.use { input ->
-                val out = java.io.ByteArrayOutputStream(); val b = ByteArray(8192)
-                while (true) { val n = input.read(b); if (n < 0) break; if (out.size() + n > 1024 * 1024) throw IOException("Response too large"); out.write(b, 0, n) }
-                out.toByteArray()
+    private fun readBodyBounded(c: HttpURLConnection): String {
+        val bytes = c.inputStream.use { input ->
+            val out = java.io.ByteArrayOutputStream(); val b = ByteArray(8192)
+            while (true) {
+                val n = input.read(b)
+                if (n < 0) break
+                if (out.size() + n > 1024 * 1024) throw IOException("Response too large")
+                out.write(b, 0, n)
             }
-            return parseRelease(String(bytes, Charsets.UTF_8))
-        } finally { c.disconnect() }
+            out.toByteArray()
+        }
+        return String(bytes, Charsets.UTF_8)
     }
+
+    internal fun fetchWithFallback(
+        apiRequest: () -> HttpResponse,
+        webLatestRequest: () -> HttpResponse,
+    ): Release {
+        val apiError: Throwable? = try {
+            val resp = apiRequest()
+            if (resp.code == 200) {
+                return parseRelease(resp.body)
+            }
+            IOException("Release check failed (HTTP ${resp.code})")
+        } catch (e: Exception) {
+            e
+        }
+
+        // Zero-rate-limit fallback via github.com/<repo>/releases/latest redirect Location.
+        return try {
+            val webResp = webLatestRequest()
+            val candidateUrl = when {
+                webResp.code in 300..399 -> webResp.location
+                webResp.code == 200 -> webResp.finalUrl
+                else -> null
+            }
+            val tag = candidateUrl?.let(::parseTagFromReleaseUrl)
+                ?: throw apiError ?: IOException("Release check failed (HTTP ${webResp.code})")
+            buildReleaseFromTag(tag)
+        } catch (e: Exception) {
+            throw apiError ?: e
+        }
+    }
+
+    private fun fetch(): Release = fetchWithFallback(
+        apiRequest = {
+            val c = connection(ENDPOINT)
+            try {
+                val code = c.responseCode
+                val body = if (code == 200) readBodyBounded(c) else ""
+                HttpResponse(code = code, body = body, location = c.getHeaderField("Location"), finalUrl = c.url?.toString())
+            } finally { c.disconnect() }
+        },
+        webLatestRequest = {
+            val c = (URL(WEB_LATEST_URL).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 8000; readTimeout = 8000
+                setRequestProperty("User-Agent", "SahlTasks-Android")
+            }
+            try {
+                HttpResponse(code = c.responseCode, location = c.getHeaderField("Location"), finalUrl = c.url?.toString())
+            } finally { c.disconnect() }
+        },
+    )
 
     fun check(activity: Activity, manual: Boolean, callback: (Result<Release?>) -> Unit) {
         val p = prefs(activity)
