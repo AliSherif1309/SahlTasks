@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="SahlTasks">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="35%" r="72%">
+      <stop offset="0%" stop-color="#13785E"/>
+      <stop offset="60%" stop-color="#0B4F3E"/>
+      <stop offset="100%" stop-color="#072B22"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="15%" y1="15%" x2="85%" y2="85%">
+      <stop offset="0%" stop-color="#F7D36A"/>
+      <stop offset="50%" stop-color="#E5BC54"/>
+      <stop offset="100%" stop-color="#B88922"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFDF5"/>
+      <stop offset="100%" stop-color="#F6EED8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded app tile background -->
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+
+  <!-- Subtle 8-point Islamic geometric star watermark -->
+  <g fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="5">
+    <rect x="92" y="92" width="328" height="328" rx="22"/>
+    <rect x="92" y="92" width="328" height="328" rx="22" transform="rotate(45 256 256)"/>
+  </g>
+
+  <!-- Signature Gold Seal Frame -->
+  <rect x="76" y="76" width="360" height="360" rx="88" fill="none" stroke="url(#gold)" stroke-width="11" stroke-opacity="0.94"/>
+  <circle cx="256" cy="76" r="10.5" fill="#F7D36A"/>
+
+  <!-- Checklist Card -->
+  <rect x="150" y="156" width="212" height="206" rx="26" fill="url(#card)"/>
+
+  <!-- Gold Clipboard Tab -->
+  <rect x="206" y="138" width="100" height="38" rx="16" fill="url(#gold)"/>
+  <circle cx="256" cy="157" r="6" fill="#0B4F3E"/>
+
+  <!-- Checklist Marks & Lines -->
+  <g fill="none" stroke="#0E6B53" stroke-width="15" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="184,226 199,241 226,211"/>
+    <line x1="252" y1="226" x2="326" y2="226"/>
+    <polyline points="184,292 199,307 226,277"/>
+    <line x1="252" y1="292" x2="326" y2="292"/>
+  </g>
+</svg>
