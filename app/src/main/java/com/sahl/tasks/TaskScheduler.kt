@@ -41,9 +41,31 @@ object TaskScheduler {
         repo.io({ repo.refreshSurfaces(it, updateWidgets = false) })
     }
 
+    internal fun shouldScheduleBoundary(
+        hasWidgets: Boolean,
+        hasHabitWidgets: Boolean,
+        statusBarEnabled: Boolean,
+        queryPrayers: Boolean,
+        hasActiveHabits: Boolean,
+        hasPinnedTasks: Boolean,
+        hasDatedOpenTasks: Boolean,
+    ): Boolean = hasWidgets || hasHabitWidgets || statusBarEnabled || queryPrayers ||
+        hasActiveHabits || hasPinnedTasks || hasDatedOpenTasks
+
+    internal fun nextBoundaryEpochMs(boundaryDay: Long?, zone: ZoneId): Long? =
+        boundaryDay?.let { runCatching { LocalDate.ofEpochDay(it).atStartOfDay(zone).toInstant().toEpochMilli() }.getOrNull() }
+
     /** Runs on the repository thread. Recorded triggers survive process death and delayed idle alarms. */
-    fun refresh(context: Context, db: TaskDb, alarmFired: Boolean = false, updateWidgets: Boolean = true,
-                now: Long = System.currentTimeMillis(), forcePinnedTaskId: String? = null) {
+    fun refresh(
+        context: Context,
+        db: TaskDb,
+        alarmFired: Boolean = false,
+        updateWidgets: Boolean = true,
+        now: Long = System.currentTimeMillis(),
+        forcePinnedTaskId: String? = null,
+        forceStatusBar: Boolean = false,
+        silentRollover: Boolean = false,
+    ) {
         val zone = ZoneId.systemDefault()
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val allTasks = db.tasks()
@@ -133,19 +155,42 @@ object TaskScheduler {
         update.apply()
         val prayerDue = tasks.filter { it.isPinnedNotification && it.prayerAnchor.isNotEmpty() }
             .associate { it.id to dueAt(it, zone, prayers) }
-        NotificationHelper.refreshPinned(context, tasks, prayerDue, forcePinnedTaskId)
-        NotificationHelper.refreshStatusBar(context, tasks, day, completedToday = completedToday)
+        NotificationHelper.refreshPinned(context, tasks, prayerDue, forcePinnedTaskId, today = day)
+        NotificationHelper.refreshStatusBar(context, tasks, day, force = forceStatusBar, completedToday = completedToday)
         MorningBriefingScheduler.refresh(context, now, zone)
 
-        refreshHabits(context, db, now, zone)
+        refreshHabits(context, db, now, zone, silentRollover = silentRollover)
 
         val boundary = broadcast(context, TaskReminderReceiver.BOUNDARY)
         val hasWidgets = if (updateWidgets) TasksWidgetProvider.refresh(context, db) else TasksWidgetProvider.hasWidgets(context)
         val hasHabitWidgets = if (updateWidgets) HabitsWidgetProvider.refresh(context, db) else HabitsWidgetProvider.hasWidgets(context)
-        val boundaryDay = if (hasWidgets || hasHabitWidgets || NotificationHelper.statusBarEnabled(context) || queryPrayers || db.habits().any { !it.isArchived && it.deletedAt == 0L }) day + 1 else anchorDay?.minus(1)
-        val midnight = boundaryDay?.let { runCatching { LocalDate.ofEpochDay(it).atStartOfDay(zone).toInstant().toEpochMilli() }.getOrNull() }
-        if (midnight != null) manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, midnight, boundary)
-        else manager.cancel(boundary)
+        val hasActiveHabits = db.habits().any { !it.isArchived && it.deletedAt == 0L }
+        val hasPinnedTasks = tasks.any { it.isPinnedNotification }
+        val hasDatedOpenTasks = tasks.any { it.dueDateEpochDay != null }
+        val boundaryDay = if (shouldScheduleBoundary(
+                hasWidgets = hasWidgets,
+                hasHabitWidgets = hasHabitWidgets,
+                statusBarEnabled = NotificationHelper.statusBarEnabled(context),
+                queryPrayers = queryPrayers,
+                hasActiveHabits = hasActiveHabits,
+                hasPinnedTasks = hasPinnedTasks,
+                hasDatedOpenTasks = hasDatedOpenTasks,
+            )
+        ) day + 1 else anchorDay?.minus(1)
+        val midnight = nextBoundaryEpochMs(boundaryDay, zone)
+        if (midnight != null) {
+            if (canUseExact(manager)) {
+                try {
+                    manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, midnight, boundary)
+                } catch (_: SecurityException) {
+                    manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, midnight, boundary)
+                }
+            } else {
+                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, midnight, boundary)
+            }
+        } else {
+            manager.cancel(boundary)
+        }
     }
 
     private fun dueAt(task: Task, zone: ZoneId, prayers: List<AdhanUnionBridge.Prayer>): Long? {
@@ -392,7 +437,7 @@ object TaskScheduler {
             )
     }
 
-    private fun refreshHabits(context: Context, db: TaskDb, now: Long, zone: ZoneId) {
+    private fun refreshHabits(context: Context, db: TaskDb, now: Long, zone: ZoneId, silentRollover: Boolean = false) {
         val manager = context.getSystemService(AlarmManager::class.java)
         val notifications = context.getSystemService(NotificationManager::class.java)
         val prefs = context.getSharedPreferences(HABIT_PREFS, Context.MODE_PRIVATE)
@@ -471,7 +516,7 @@ object TaskScheduler {
             notifications.cancel(HABIT_DIGEST_TAG, HABIT_DIGEST_ID)
         } else {
             val hasNewDue = digestHabits.any { it.id !in postedToday && hasDueHabitReminderToday(it, now, zone, prayers) }
-            if (postHabitDigest(context, digestHabits, logs, day, silent = !hasNewDue)) {
+            if (postHabitDigest(context, digestHabits, logs, day, silent = silentRollover || !hasNewDue)) {
                 postedToday.addAll(digestHabits.map { it.id })
             }
         }

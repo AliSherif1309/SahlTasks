@@ -359,7 +359,7 @@ internal object NotificationHelper {
         val taskSig = topTasks.joinToString("|") {
             "${it.id}:${it.title}:${it.dueDateEpochDay}:${it.dueTimeMin}:${it.priority}:${it.prayerAnchor}"
         }
-        val presentation = "statusbar2:${localized.resources.configuration.locales.toLanguageTags()}:${overdueOrder.name}:$doneToday:$overdueCount:$todayOnlyCount:${dueToday.size}:$taskSig"
+        val presentation = "statusbar2:${localized.resources.configuration.locales.toLanguageTags()}:${overdueOrder.name}:$today:$doneToday:$overdueCount:$todayOnlyCount:${dueToday.size}:$taskSig"
         if (!force) {
             val existing = manager.activeNotifications.firstOrNull { it.id == STATUS_BAR_ID && it.tag == null }?.notification?.extras
             if (existing != null && existing.getCharSequence(Notification.EXTRA_TITLE) == title &&
@@ -510,7 +510,13 @@ internal object NotificationHelper {
         try { manager.notify(STATUS_BAR_ID, notification) } catch (_: SecurityException) { }
     }
 
-    fun refreshPinned(context: Context, openTasks: List<Task>, prayerDue: Map<String, Long?>, forceTaskId: String? = null) {
+    fun refreshPinned(
+        context: Context,
+        openTasks: List<Task>,
+        prayerDue: Map<String, Long?>,
+        forceTaskId: String? = null,
+        today: Long = Fmt.today(),
+    ) {
         val manager = context.getSystemService(NotificationManager::class.java)
         val pinned = openTasks.filter { it.isPinnedNotification }.associateBy { PIN_PREFIX + it.id }
         val active = manager.activeNotifications.filter { it.id == 0 && it.tag?.startsWith(PIN_PREFIX) == true }
@@ -524,7 +530,7 @@ internal object NotificationHelper {
         ))
         for ((tag, task) in pinned) {
             val due = task.dueDateEpochDay?.let { day ->
-                val date = Fmt.date(localized, day)
+                val date = Fmt.date(localized, day, today)
                 val prayerTime = prayerDue[task.id]?.let {
                     Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalTime().let { t -> t.hour * 60 + t.minute }
                 }
@@ -534,7 +540,7 @@ internal object NotificationHelper {
                     localized.getString(R.string.pin_due_time, date, localized.getString(R.string.prayer_anchor))
                 else date
             } ?: localized.getString(R.string.no_date)
-            val presentation = "signature:" + localized.resources.configuration.locales.toLanguageTags()
+            val presentation = "signature:${localized.resources.configuration.locales.toLanguageTags()}:$today"
             val existing = active[tag]?.notification?.extras
             if (forceTaskId != task.id && existing != null &&
                 existing.getCharSequence(Notification.EXTRA_TITLE) == task.title &&

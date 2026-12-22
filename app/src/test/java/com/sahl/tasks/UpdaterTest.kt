@@ -41,4 +41,57 @@ class UpdaterTest {
         assertTrue(Updater.due(interval + 1, 1))
         assertTrue(Updater.due(10, 20))
     }
+
+    @Test fun parseTagFromReleaseUrlHandlesAbsoluteRelativeAndQuery() {
+        assertEquals(
+            "v1.219",
+            Updater.parseTagFromReleaseUrl("https://github.com/AliSherif1309/SahlTasks/releases/tag/v1.219"),
+        )
+        assertEquals(
+            "v1.220",
+            Updater.parseTagFromReleaseUrl("/AliSherif1309/SahlTasks/releases/tag/v1.220?utm=app#top"),
+        )
+        assertEquals(
+            "v1.221",
+            Updater.parseTagFromReleaseUrl("https://github.com/AliSherif1309/SahlTasks/releases/tag/v1.221/"),
+        )
+        assertNull(Updater.parseTagFromReleaseUrl("https://github.com/AliSherif1309/SahlTasks/releases"))
+        assertNull(Updater.parseTagFromReleaseUrl("https://github.com/AliSherif1309/SahlTasks/releases/tag/"))
+        assertNull(Updater.parseTagFromReleaseUrl("https://github.com/AliSherif1309/SahlTasks/releases/tag/latest"))
+    }
+
+    @Test fun fetchWithFallbackUsesRedirectOnRateLimitAndThrowsWhenBothFail() {
+        val r403 = Updater.fetchWithFallback(
+            apiRequest = { Updater.HttpResponse(code = 403) },
+            webLatestRequest = {
+                Updater.HttpResponse(
+                    code = 302,
+                    location = "https://github.com/AliSherif1309/SahlTasks/releases/tag/v1.225",
+                )
+            },
+        )
+        assertEquals("v1.225", r403.tag)
+        assertEquals(
+            "https://github.com/AliSherif1309/SahlTasks/releases/download/v1.225/SahlTasks-v1.225.apk",
+            r403.apk,
+        )
+
+        val r429 = Updater.fetchWithFallback(
+            apiRequest = { Updater.HttpResponse(code = 429) },
+            webLatestRequest = {
+                Updater.HttpResponse(
+                    code = 200,
+                    finalUrl = "https://github.com/AliSherif1309/SahlTasks/releases/tag/v1.226",
+                )
+            },
+        )
+        assertEquals("v1.226", r429.tag)
+
+        assertThrows(Exception::class.java) {
+            Updater.fetchWithFallback(
+                apiRequest = { Updater.HttpResponse(code = 403) },
+                webLatestRequest = { Updater.HttpResponse(code = 503) },
+            )
+        }
+    }
 }
