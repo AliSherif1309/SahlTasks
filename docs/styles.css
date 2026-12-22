@@ -942,7 +942,354 @@ button {
 }
 
 .meta-cat {
-  width: 138px;
+  width: 158px;
+  padding-inline-end: 26px;
+}
+
+/* Smart Category Combobox */
+.cat-combobox {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.cat-combobox-btn {
+  position: absolute;
+  inset-inline-end: 2px;
+  width: 22px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  transition: color 0.14s, background 0.14s;
+}
+.cat-combobox-btn:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.cat-combobox-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  inset-inline-start: 0;
+  min-width: 196px;
+  max-width: 260px;
+  max-height: 230px;
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-md);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cat-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: start;
+  transition: background 0.12s, color 0.12s;
+}
+.cat-option:hover,
+.cat-option.active {
+  background: var(--surface-hover);
+  color: var(--gold);
+}
+.cat-option-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cat-option-count {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+.cat-option.is-create {
+  color: var(--emerald);
+}
+
+/* Focus Timer Pill & Popover */
+.focus-timer-wrap {
+  position: relative;
+}
+
+.focus-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+.focus-pill:hover {
+  background: var(--surface-hover);
+  border-color: var(--border);
+  color: var(--text);
+}
+.focus-pill.is-running {
+  background: var(--emerald-soft);
+  border-color: rgba(31, 209, 153, 0.45);
+  color: var(--emerald);
+}
+.focus-pill.is-paused {
+  background: var(--gold-soft);
+  border-color: var(--border-strong);
+  color: var(--gold);
+}
+
+.focus-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  inset-inline-end: 0;
+  width: 268px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-md);
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.focus-popover-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.focus-popover-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--text-muted);
+}
+
+.focus-presets {
+  display: flex;
+  gap: 4px;
+}
+
+.focus-presets .chip-btn {
+  height: 25px;
+  padding: 0 7px;
+  font-size: 0.72rem;
+}
+
+.focus-popover-clock {
+  text-align: center;
+  font-size: 2.15rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  padding: 2px 0;
+}
+
+.focus-linked-task {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 30px 7px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+}
+[dir="rtl"] .focus-linked-task {
+  padding: 7px 10px 7px 30px;
+}
+
+.focus-linked-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--text-subtle);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.focus-linked-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.focus-linked-task .icon-btn-xs {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.focus-controls {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.focus-play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.focus-btn-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Desktop Notifications Toggle Pill */
+.notif-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 11px;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+.notif-pill:hover {
+  background: var(--surface-hover);
+  border-color: var(--border);
+  color: var(--text);
+}
+.notif-pill.is-enabled {
+  background: var(--emerald-soft);
+  border-color: rgba(31, 209, 153, 0.42);
+  color: var(--emerald);
+}
+.notif-icon-slot {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Quick Reschedule Row Actions & Inspector Chips */
+.reschedule-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.resched-btn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.resched-btn:hover {
+  background: var(--gold-soft);
+  border-color: var(--border-strong);
+  color: var(--gold);
+}
+
+.inspector-reschedule-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.inspector-reschedule-row .chip-btn {
+  height: 27px;
+  padding: 0 9px;
+  font-size: 0.74rem;
+}
+
+/* Undo Toast */
+.toast.has-undo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 10px 16px;
+  position: relative;
+  overflow: hidden;
+}
+[dir="rtl"] .toast.has-undo {
+  padding: 10px 16px 10px 12px;
+}
+
+.toast-undo-btn {
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--gold-soft);
+  color: var(--gold);
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 4px 10px;
+  white-space: nowrap;
+  transition: background 0.12s;
+}
+.toast-undo-btn:hover {
+  background: rgba(229, 188, 84, 0.28);
+}
+
+.toast-progress {
+  position: absolute;
+  bottom: 0;
+  inset-inline-start: 0;
+  height: 2.5px;
+  width: 100%;
+  background: var(--gold);
+  transform-origin: left center;
+  animation: toastShrink 5s linear forwards;
+}
+[dir="rtl"] .toast-progress {
+  transform-origin: right center;
+}
+
+@keyframes toastShrink {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+.inline-meta-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
 }
 
 .quick-add-notes {
@@ -1819,6 +2166,16 @@ button {
 
   .task-row-actions {
     opacity: 1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .reschedule-actions {
+    display: none;
+  }
+
+  .notif-label {
+    display: none;
   }
 
   .habit-mini-week {

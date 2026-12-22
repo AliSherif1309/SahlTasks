@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sahltasks-pwa-v1';
+const CACHE_NAME = 'sahltasks-pwa-v2';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -97,6 +97,25 @@ self.addEventListener('fetch', (event) => {
         .catch(() => cached);
 
       return cached || networkFetch;
+    }),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) {
+          client.focus();
+          client.postMessage({ type: 'SAHL_NOTIFICATION_CLICK', data });
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow('./');
+      }
     }),
   );
 });
