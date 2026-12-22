@@ -115,6 +115,7 @@ class FolderSyncManager private constructor(private val app: Context) {
             prefs.edit().putString("last_status", status.name).putInt("last_files", count)
                 .apply { if (status == Status.OK) putLong("last_sync_at", System.currentTimeMillis()) }.apply()
             if (status == Status.OK) broadcastChanged(tree)
+            if (changed) CloudSyncManager.get(app).onLocalWrite()
             done(changed, status == Status.OK)
         }, {
             prefs.edit().putString("last_status", Status.ERROR.name).apply()

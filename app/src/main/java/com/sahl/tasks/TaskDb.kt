@@ -26,7 +26,7 @@ class TaskDb(
 ) : SQLiteOpenHelper(context, NAME, null, VERSION) {
     companion object {
         const val NAME = "sahl_tasks.db"
-        const val VERSION = 9
+        const val VERSION = 10
         private val PHASE_TWO_COLUMNS = listOf(
             "reminder_offset_min INTEGER NOT NULL DEFAULT -1",
             "recurrence_rule TEXT NOT NULL DEFAULT ''",
@@ -87,6 +87,7 @@ class TaskDb(
         addNotificationColumns(db)
         addOrganizationSchema(db)
         addFocusSchema(db)
+        addCloudSyncSchema(db)
         db.execSQL("CREATE INDEX idx_tasks_list ON tasks(list_id, deleted_at)")
         db.execSQL("CREATE INDEX idx_items_task ON checklist_items(task_id, deleted_at)")
     }
@@ -100,6 +101,28 @@ class TaskDb(
         if (oldVersion < 7) addHabitReminderColumn(db)
         if (oldVersion < 8) addFocusSchema(db)
         if (oldVersion < 9) addHabitCheckInNoteSchema(db)
+        if (oldVersion < 10) addCloudSyncSchema(db)
+    }
+
+    private fun addCloudSyncSchema(db: SQLiteDatabase) {
+        addMissingColumns(db, "tasks", listOf(
+            "sync_id TEXT NOT NULL DEFAULT ''",
+            "deleted INTEGER NOT NULL DEFAULT 0",
+        ))
+        addMissingColumns(db, "habits", listOf(
+            "sync_id TEXT NOT NULL DEFAULT ''",
+            "deleted INTEGER NOT NULL DEFAULT 0",
+        ))
+        addMissingColumns(db, "habit_logs", listOf(
+            "deleted INTEGER NOT NULL DEFAULT 0",
+        ))
+        db.execSQL("UPDATE tasks SET sync_id = id WHERE sync_id = ''")
+        db.execSQL("UPDATE habits SET sync_id = id WHERE sync_id = ''")
+        db.execSQL("UPDATE tasks SET deleted = CASE WHEN deleted_at > 0 THEN 1 ELSE 0 END")
+        db.execSQL("UPDATE habits SET deleted = CASE WHEN deleted_at > 0 THEN 1 ELSE 0 END")
+        db.execSQL("UPDATE habit_logs SET deleted = CASE WHEN deleted_at > 0 THEN 1 ELSE 0 END")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_tasks_sync_id ON tasks(sync_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_habits_sync_id ON habits(sync_id)")
     }
 
     private fun addFocusSchema(db: SQLiteDatabase) {
@@ -249,11 +272,11 @@ class TaskDb(
         put("updated_at", l.updatedAt); put("deleted_at", l.deletedAt)
     }
     private fun values(t: Task) = ContentValues().apply {
-        put("id", t.id); put("list_id", t.listId); put("title", t.title); put("notes", t.notes)
+        put("id", t.id); put("sync_id", t.id); put("list_id", t.listId); put("title", t.title); put("notes", t.notes)
         put("due_date_epoch_day", t.dueDateEpochDay); put("due_time_min", t.dueTimeMin); put("priority", t.priority.coerceIn(0, 3))
         put("is_completed", if (t.isCompleted) 1 else 0); put("completed_at", t.completedAt); put("sort_order", t.sortOrder)
         put("tags_csv", t.tagsCsv); put("created_at", t.createdAt); put("updated_at", t.updatedAt)
-        put("deleted_at", t.deletedAt); put("trashed_at", t.trashedAt)
+        put("deleted_at", t.deletedAt); put("deleted", if (t.deletedAt > 0L) 1 else 0); put("trashed_at", t.trashedAt)
         put("reminder_offset_min", t.reminderOffsetMin)
         put("recurrence_rule", t.recurrenceRule); put("prayer_anchor", t.prayerAnchor)
         put("extra_reminders_json", FolderSyncEngine.remindersJson(t).toString())
@@ -277,7 +300,7 @@ class TaskDb(
     }
     private fun Cursor.toHabitLog() = HabitLog(str("habit_id"), long("epoch_day"), long("value").toInt(), str("note"), long("updated_at"), long("deleted_at"))
     private fun values(h: Habit) = ContentValues().apply {
-        put("id", h.id); put("name", h.name); put("notes", h.notes); put("frequency_type", h.frequencyType.name)
+        put("id", h.id); put("sync_id", h.id); put("name", h.name); put("notes", h.notes); put("frequency_type", h.frequencyType.name)
         put("weekdays_csv", h.weekdaysCsv); put("weekly_target", h.weeklyTarget); put("goal_type", h.goalType.name)
         put("target_count", h.targetCount); put("unit_label", h.unitLabel); put("color_hex", h.colorHex)
         val reminders = h.reminderTimes()
@@ -285,11 +308,13 @@ class TaskDb(
         put("extra_reminder_times_json", JSONArray(reminders.drop(1)).toString())
         put("prayer_anchor", h.prayerAnchor); put("is_archived", if (h.isArchived) 1 else 0)
         put("sort_order", h.sortOrder); put("created_at", h.createdAt); put("updated_at", h.updatedAt); put("deleted_at", h.deletedAt)
+        put("deleted", if (h.deletedAt > 0L) 1 else 0)
         put("prompt_note_on_check_in", if (h.promptNoteOnCheckIn) 1 else 0)
     }
     private fun values(l: HabitLog) = ContentValues().apply {
         put("id", l.id); put("habit_id", l.habitId); put("epoch_day", l.epochDay); put("value", l.value)
         put("note", l.note); put("updated_at", l.updatedAt); put("deleted_at", l.deletedAt)
+        put("deleted", if (l.deletedAt > 0L) 1 else 0)
     }
     fun habits(includeDeleted: Boolean = false): List<Habit> = query("SELECT * FROM habits" + (if (includeDeleted) "" else " WHERE deleted_at = 0") + " ORDER BY sort_order, name", null) { toHabit() }
     fun habitLogs(habitId: String? = null, from: Long = Long.MIN_VALUE, to: Long = Long.MAX_VALUE, includeDeleted: Boolean = false): List<HabitLog> =
@@ -550,7 +575,10 @@ class TaskRepo private constructor(val app: Context) {
 
     internal fun onChecklistRepair(stamp: Long) {
         synchronized(this) { lastStamp = maxOf(lastStamp, stamp) }
-        main.post { FolderSyncManager.get(app).scheduleExport() }
+        main.post {
+            FolderSyncManager.get(app).scheduleExport()
+            CloudSyncManager.get(app).onLocalWrite()
+        }
     }
 
     fun <T> io(work: (TaskDb) -> T, done: (T) -> Unit = {}, failed: (Throwable) -> Unit = {}) {
@@ -573,6 +601,7 @@ class TaskRepo private constructor(val app: Context) {
             refreshSurfaces(db)
         }, {
             FolderSyncManager.get(app).scheduleExport()
+            CloudSyncManager.get(app).onLocalWrite()
             done()
         })
 
@@ -684,7 +713,10 @@ class TaskRepo private constructor(val app: Context) {
 
     fun instantiateTemplate(id: String, done: (Task?) -> Unit, failed: (Throwable) -> Unit) =
         io({ db -> db.instantiateTemplate(id, stamp()).also { if (it != null) refreshSurfaces(db) } }, { created ->
-            if (created != null) FolderSyncManager.get(app).scheduleExport()
+            if (created != null) {
+                FolderSyncManager.get(app).scheduleExport()
+                CloudSyncManager.get(app).onLocalWrite()
+            }
             done(created)
         }, failed)
 
@@ -697,13 +729,20 @@ class TaskRepo private constructor(val app: Context) {
             db.setCompleted(t.id, true, System.currentTimeMillis(), s)
             refreshSurfaces(db)
             db.task(RecurrenceEngine.successorId(t.id))?.takeIf { it.updatedAt == s }
-        }, { next -> FolderSyncManager.get(app).scheduleExport(); done(next, s) })
+        }, { next ->
+            FolderSyncManager.get(app).scheduleExport()
+            CloudSyncManager.get(app).onLocalWrite()
+            done(next, s)
+        })
     }
 
     fun undoRecurring(id: String, completionStamp: Long, done: (Boolean) -> Unit) {
         val s = stamp()
         io({ db -> db.undoRecurringCompletion(id, completionStamp, s).also { if (it) refreshSurfaces(db) } }, {
-            if (it) FolderSyncManager.get(app).scheduleExport()
+            if (it) {
+                FolderSyncManager.get(app).scheduleExport()
+                CloudSyncManager.get(app).onLocalWrite()
+            }
             done(it)
         })
     }

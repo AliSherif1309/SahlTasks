@@ -470,4 +470,19 @@
     <string name="overdue_sort_desc">Choose whether recently missed or oldest overdue tasks appear first in your list and persistent notification.</string>
     <string name="overdue_sort_closest">Closest first</string>
     <string name="overdue_sort_oldest">Oldest first</string>
+    <string name="section_account_sync">Account &amp; Sync</string>
+    <string name="cloud_sync_title">Cloud Sync</string>
+    <string name="cloud_sync_desc">Sync tasks &amp; habits across Android and Web.</string>
+    <string name="cloud_sync_sign_in">Sign in with Google</string>
+    <string name="cloud_sync_signing_in">Signing in…</string>
+    <string name="cloud_sync_sign_out">Sign out</string>
+    <string name="cloud_sync_sign_out_msg">Your tasks, habits, and check-in notes will stay safely on this device.</string>
+    <string name="cloud_sync_status_synced">Synced</string>
+    <string name="cloud_sync_status_syncing">Syncing…</string>
+    <string name="cloud_sync_status_offline">Offline</string>
+    <string name="cloud_sync_status_error">Sync issue</string>
+    <string name="cloud_sync_last_fmt">Last synced: %1$s</string>
+    <string name="cloud_sync_unavailable">Google Sign-In is unavailable on this device.</string>
+    <string name="cloud_sync_auth_failed">Could not sign in with Google. Please try again.</string>
+    <string name="cloud_sync_signed_in_msg">Signed in. Syncing your tasks and habits…</string>
 </resources>

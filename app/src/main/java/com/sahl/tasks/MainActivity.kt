@@ -66,6 +66,7 @@ class MainActivity : SahlActivity() {
     private lateinit var switchTab: (Boolean) -> Unit
     private lateinit var repo: TaskRepo
     private lateinit var sync: FolderSyncManager
+    private lateinit var cloudSync: CloudSyncManager
     private lateinit var back: SahlBack
 
     // View state (persisted across rotation)
@@ -127,6 +128,7 @@ class MainActivity : SahlActivity() {
         updates = AppUpdates(this)
         repo = TaskRepo.get(this)
         sync = FolderSyncManager.get(this)
+        cloudSync = CloudSyncManager.get(this)
         SahlSound.preload(this)
 
         if (savedInstanceState != null) {
@@ -434,12 +436,29 @@ class MainActivity : SahlActivity() {
         if (key == SahlUi.PREF_OVERDUE_SORT_ORDER) renderList()
     }
 
+    private val cloudDataListener: () -> Unit = {
+        if (!isFinishing && !isDestroyed) {
+            reload()
+            habitsView.reload()
+        }
+    }
+
+    private val cloudStateListener: () -> Unit = {
+        if (!isFinishing && !isDestroyed) {
+            syncBtn.visibility = if (sync.isConnected || cloudSync.isSignedIn) View.VISIBLE else View.GONE
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         SahlUi.prefs(this).registerOnSharedPreferenceChangeListener(prefsListener)
+        cloudSync.addDataListener(cloudDataListener)
+        cloudSync.addStateListener(cloudStateListener)
     }
 
     override fun onStop() {
+        cloudSync.removeDataListener(cloudDataListener)
+        cloudSync.removeStateListener(cloudStateListener)
         SahlUi.prefs(this).unregisterOnSharedPreferenceChangeListener(prefsListener)
         super.onStop()
     }
@@ -454,7 +473,7 @@ class MainActivity : SahlActivity() {
         updates.onResume()
         if (habitsActive) habitsView.reload()
         updates.check(false)
-        syncBtn.visibility = if (sync.isConnected) View.VISIBLE else View.GONE
+        syncBtn.visibility = if (sync.isConnected || cloudSync.isSignedIn) View.VISIBLE else View.GONE
         reload()
         TaskScheduler.requestRefresh(this)
         if (sync.isConnected) triggerSync(manual = false)
@@ -528,15 +547,37 @@ class MainActivity : SahlActivity() {
     }
 
     private fun triggerSync(manual: Boolean) {
-        sync.syncNow { changed, ok ->
-            if (changed) reload()
-            if (manual) {
-                val msg = when {
-                    !ok -> getString(R.string.sync_failed)
-                    changed -> getString(R.string.sync_done_updated)
-                    else -> getString(R.string.sync_done_ok)
+        if (sync.isConnected) {
+            sync.syncNow { changed, ok ->
+                if (changed) {
+                    reload()
+                    habitsView.reload()
                 }
-                showBanner(msg)
+                if (manual && !cloudSync.isSignedIn) {
+                    val msg = when {
+                        !ok -> getString(R.string.sync_failed)
+                        changed -> getString(R.string.sync_done_updated)
+                        else -> getString(R.string.sync_done_ok)
+                    }
+                    showBanner(msg)
+                }
+            }
+        }
+        if (cloudSync.isSignedIn) {
+            cloudSync.syncNow { changed, ok ->
+                if (changed) {
+                    reload()
+                    habitsView.reload()
+                }
+                if (manual) {
+                    val msg = when {
+                        !ok && !cloudSync.isOnline() -> getString(R.string.cloud_sync_status_offline)
+                        !ok -> getString(R.string.sync_failed)
+                        changed -> getString(R.string.sync_done_updated)
+                        else -> getString(R.string.sync_done_ok)
+                    }
+                    showBanner(msg)
+                }
             }
         }
     }

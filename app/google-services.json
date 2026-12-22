@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "408741810351",
+    "project_id": "sahltasks",
+    "storage_bucket": "sahltasks.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:408741810351:android:6a0c6682ee5001077e445a",
+        "android_client_info": {
+          "package_name": "com.sahl.tasks"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "408741810351-dv2ei3827k66kg91vmna92mkkj6r5j8t.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.sahl.tasks",
+            "certificate_hash": "f0b416924522c75f3a381849fbc67081b384e405"
+          }
+        },
+        {
+          "client_id": "408741810351-p3332ps7btklou1kjtrdlgmmte4fpc7k.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBHD0RSKsMNM2pS3IpKNNCjR87ZCiO_CXw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "408741810351-p3332ps7btklou1kjtrdlgmmte4fpc7k.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
