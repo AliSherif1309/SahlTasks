@@ -327,6 +327,17 @@ export function isActiveTask(task) {
   return !task.deleted && task.trashedAt === 0 && !task.completed;
 }
 
+/**
+ * Matches Android Models.kt `SmartView.INBOX` (!isCompleted && listId == null)
+ * and CloudSyncEngine.kt (empty or "Inbox" category maps to listId = null).
+ */
+export function isInboxTask(task) {
+  if (!isActiveTask(task)) return false;
+  if (task.listId && task.listId.trim()) return false;
+  const cat = (task.category || '').trim().toLowerCase();
+  return !cat || cat === 'inbox';
+}
+
 export function isVisibleCompletedTask(task) {
   return !task.deleted && task.trashedAt === 0 && task.completed;
 }
@@ -441,6 +452,7 @@ export function extractCategories(tasks) {
   for (const task of tasks) {
     if (!isActiveTask(task) || !task.category) continue;
     const key = task.category.toLowerCase();
+    if (key === 'inbox') continue;
     if (!display.has(key)) display.set(key, task.category);
     if (!listIds.has(key) && task.listId) listIds.set(key, task.listId);
     counts.set(key, (counts.get(key) || 0) + 1);
