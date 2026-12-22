@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("com.google.gms.google-services")
 }
 
 // Release signing comes from GitHub Actions secrets (never stored in this repository).
@@ -15,8 +16,8 @@ android {
         applicationId = "com.sahl.tasks"
         minSdk = 26
         targetSdk = 35
-        versionCode = 219
-        versionName = "1.219"
+        versionCode = 220
+        versionName = "1.220"
     }
 
     signingConfigs {
@@ -60,8 +61,15 @@ android {
     }
 }
 
-// Zero runtime libraries: everything (UI, SQLite, SAF, JSON) uses the Android platform.
+// Firebase Auth + Firestore (offline-first optional cloud sync) and Credential Manager for Google Sign-In.
 dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-auth-ktx")
+    implementation("com.google.firebase:firebase-firestore-ktx")
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+
     testImplementation("junit:junit:4.13.2")
     // Real org.json for pure-JVM tests (android.jar only ships stubs).
     testImplementation("org.json:json:20240303")

@@ -36,7 +36,14 @@ class SettingsActivity : SahlActivity() {
     private lateinit var updates: AppUpdates
     private lateinit var repo: TaskRepo
     private lateinit var sync: FolderSyncManager
+    private lateinit var cloudSync: CloudSyncManager
     private lateinit var toolsHub: TasksToolsHub
+
+    private lateinit var accountSyncCardBox: LinearLayout
+    private var signingIn = false
+    private val cloudStateListener: () -> Unit = {
+        if (!isFinishing && !isDestroyed) renderAccountSyncCard()
+    }
 
     private lateinit var syncStatusView: TextView
     private lateinit var syncMetaView: TextView
@@ -48,6 +55,7 @@ class SettingsActivity : SahlActivity() {
         updates = AppUpdates(this)
         repo = TaskRepo.get(this)
         sync = FolderSyncManager.get(this)
+        cloudSync = CloudSyncManager.get(this)
         toolsHub = TasksToolsHub(this, sync) { launchSaf(sync.pickFolderIntent(), REQ_SYNC_FOLDER) }
 
         val root = LinearLayout(this).apply {
@@ -75,6 +83,11 @@ class SettingsActivity : SahlActivity() {
         val setupCard = SahlUi.card(this, p, padDp = 8)
         setupCard.addView(actionItem(R.drawable.ic_settings, R.string.health_title, R.string.health_desc) { toolsHub.show() })
         body.addView(setupCard, SahlUi.lp(bottom = dp(16)))
+
+        // ---- Account & Cloud Sync ----
+        body.addView(sectionHeader(R.string.section_account_sync))
+        accountSyncCardBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(accountSyncCardBox, SahlUi.lp(bottom = dp(16)))
 
         // ---- Appearance & Language ----
         body.addView(sectionHeader(R.string.section_appearance))
@@ -165,7 +178,19 @@ class SettingsActivity : SahlActivity() {
         scroll.addView(body)
         root.addView(scroll, SahlUi.lp(MATCH_PARENT, 0, 1f))
         setRoot(root)
+        renderAccountSyncCard()
         renderSyncCard()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        cloudSync.addStateListener(cloudStateListener)
+        renderAccountSyncCard()
+    }
+
+    override fun onStop() {
+        cloudSync.removeStateListener(cloudStateListener)
+        super.onStop()
     }
 
     override fun onResume() {
@@ -471,6 +496,203 @@ class SettingsActivity : SahlActivity() {
         ))
     }
 
+    // ------------------------------------------------------------------ account & cloud sync
+
+    private fun renderAccountSyncCard() {
+        val sahlBgDark = 0xFF091E18.toInt()
+        val sahlSurfaceDark = 0xFF0E2A22.toInt()
+        val sahlGold = 0xFFE5BC54.toInt()
+        val cardBg = if (p.dark) sahlSurfaceDark else p.surface
+        val cardBorder = if (p.dark) 0xFF1F3F36.toInt() else p.ring
+        val panelBg = if (p.dark) sahlBgDark else p.surfaceAlt
+        val accent = if (p.dark) sahlGold else p.green
+        val accentBtnText = if (p.dark) sahlBgDark else android.graphics.Color.WHITE
+
+        accountSyncCardBox.removeAllViews()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = SahlUi.shape(cardBg, dp(18), dp(1), cardBorder)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+
+        val account = cloudSync.currentAccount
+        if (account == null) {
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            header.addView(SahlUi.icon(this, R.drawable.ic_cloud, accent, 24), SahlUi.lp(dp(24), dp(24), end = dp(10)))
+            header.addView(SahlUi.label(this, getString(R.string.cloud_sync_title), p, 16f, bold = true),
+                SahlUi.lp(0, WRAP_CONTENT, 1f))
+            card.addView(header, SahlUi.lp(bottom = dp(6)))
+
+            card.addView(SahlUi.label(this, getString(R.string.cloud_sync_desc), p, 13.5f, color = p.muted),
+                SahlUi.lp(bottom = dp(14)))
+
+            val btnRadius = dp(22)
+            val signInBtn = TextView(this).apply {
+                text = getString(if (signingIn) R.string.cloud_sync_signing_in else R.string.cloud_sync_sign_in)
+                textSize = 14.5f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                minHeight = dp(46)
+                setPadding(dp(18), dp(10), dp(18), dp(10))
+                setTextColor(accentBtnText)
+                background = SahlUi.ripple(SahlUi.shape(accent, btnRadius), accentBtnText, btnRadius)
+                isEnabled = !signingIn
+                alpha = if (signingIn) 0.7f else 1f
+                isClickable = !signingIn
+                isFocusable = !signingIn
+                setOnClickListener { startGoogleSignIn() }
+            }
+            card.addView(signInBtn, SahlUi.lp())
+        } else {
+            // User identity + status pill
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = SahlUi.shape(panelBg, dp(14), dp(1), cardBorder)
+            }
+            val initial = (account.displayName.firstOrNull() ?: account.email.firstOrNull() ?: 'S').uppercaseChar().toString()
+            val avatar = TextView(this).apply {
+                text = initial
+                textSize = 16f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setTextColor(accentBtnText)
+                background = SahlUi.oval(accent)
+            }
+            topRow.addView(avatar, SahlUi.lp(dp(40), dp(40), end = dp(12)))
+
+            val identity = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            identity.addView(SahlUi.label(this, account.displayName.ifBlank { account.email }, p, 15f, bold = true).apply {
+                isSingleLine = true
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, SahlUi.lp())
+            if (account.email.isNotBlank() && account.email != account.displayName) {
+                identity.addView(SahlUi.label(this, account.email, p, 12.5f, color = p.muted).apply {
+                    isSingleLine = true
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }, SahlUi.lp(top = dp(2)))
+            }
+            topRow.addView(identity, SahlUi.lp(0, WRAP_CONTENT, 1f, end = dp(8)))
+
+            val state = if (!cloudSync.isOnline()) CloudSyncManager.SyncState.OFFLINE else cloudSync.syncState
+            val (statusText, statusColor, statusBg) = when (state) {
+                CloudSyncManager.SyncState.SYNCING -> Triple(
+                    getString(R.string.cloud_sync_status_syncing),
+                    accent,
+                    if (p.dark) 0xFF1A3A2F.toInt() else p.goldSoft,
+                )
+                CloudSyncManager.SyncState.OFFLINE -> Triple(
+                    getString(R.string.cloud_sync_status_offline),
+                    p.muted,
+                    if (p.dark) 0xFF162C25.toInt() else p.ring,
+                )
+                CloudSyncManager.SyncState.ERROR -> Triple(
+                    getString(R.string.cloud_sync_status_error),
+                    p.red,
+                    p.redSoft,
+                )
+                else -> Triple(
+                    getString(R.string.cloud_sync_status_synced),
+                    if (p.dark) sahlGold else p.green,
+                    if (p.dark) 0xFF1A3A2F.toInt() else p.greenSoft,
+                )
+            }
+            val statusPill = SahlUi.label(this, statusText, p, 12f, bold = true, color = statusColor).apply {
+                maxLines = 1
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                background = SahlUi.shape(statusBg, dp(12))
+            }
+            topRow.addView(statusPill, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT))
+            card.addView(topRow, SahlUi.lp(bottom = dp(8)))
+
+            if (cloudSync.lastSyncAt > 0L) {
+                card.addView(SahlUi.label(
+                    this,
+                    getString(R.string.cloud_sync_last_fmt, Fmt.dateTime(this, cloudSync.lastSyncAt)),
+                    p,
+                    12.5f,
+                    color = p.muted,
+                ), SahlUi.lp(start = dp(4), bottom = dp(12)))
+            }
+
+            val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val r = dp(22)
+            val syncNowBtn = TextView(this).apply {
+                text = getString(R.string.sync_now)
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                minHeight = dp(44)
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                setTextColor(accentBtnText)
+                background = SahlUi.ripple(SahlUi.shape(accent, r), accentBtnText, r)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    cloudSync.syncNow { changed, ok ->
+                        renderAccountSyncCard()
+                        val msg = when {
+                            !ok && !cloudSync.isOnline() -> getString(R.string.cloud_sync_status_offline)
+                            !ok -> getString(R.string.sync_failed)
+                            changed -> getString(R.string.sync_done_updated)
+                            else -> getString(R.string.sync_done_ok)
+                        }
+                        Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            val signOutBtn = TextView(this).apply {
+                text = getString(R.string.cloud_sync_sign_out)
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                minHeight = dp(44)
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                setTextColor(p.red)
+                background = SahlUi.ripple(SahlUi.shape(android.graphics.Color.TRANSPARENT, r, dp(1), p.red), p.red, r)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    SahlUi.confirm(
+                        this@SettingsActivity,
+                        getString(R.string.cloud_sync_sign_out),
+                        getString(R.string.cloud_sync_sign_out_msg),
+                        getString(R.string.cloud_sync_sign_out),
+                        danger = true,
+                    ) {
+                        cloudSync.signOut { renderAccountSyncCard() }
+                    }
+                }
+            }
+            btnRow.addView(syncNowBtn, SahlUi.lp(0, WRAP_CONTENT, 1f, end = dp(8)))
+            btnRow.addView(signOutBtn, SahlUi.lp(0, WRAP_CONTENT, 1f))
+            card.addView(btnRow, SahlUi.lp())
+        }
+
+        accountSyncCardBox.addView(card, SahlUi.lp())
+        SahlUi.applyFont(accountSyncCardBox)
+    }
+
+    private fun startGoogleSignIn() {
+        if (signingIn) return
+        signingIn = true
+        renderAccountSyncCard()
+        cloudSync.signInWithGoogle(this) { ok, errorMessage ->
+            signingIn = false
+            if (isFinishing || isDestroyed) return@signInWithGoogle
+            renderAccountSyncCard()
+            if (ok) {
+                Toast.makeText(this, R.string.cloud_sync_signed_in_msg, Toast.LENGTH_SHORT).show()
+            } else if (!errorMessage.isNullOrBlank()) {
+                SahlUi.dialog(this, getString(R.string.section_account_sync), errorMessage)
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ folder sync
 
     private fun renderSyncCard() {
@@ -573,6 +795,7 @@ class SettingsActivity : SahlActivity() {
             res
         }, { res ->
             sync.scheduleExport()
+            cloudSync.onLocalWrite()
             SahlUi.dialog(this, getString(R.string.import_ticktick),
                 getString(R.string.import_ticktick_done, res.tasks.size, res.checklistItems.size, res.newLists.size, res.unparsedRepeats))
         }, { err ->
@@ -607,6 +830,7 @@ class SettingsActivity : SahlActivity() {
             progress.dismiss()
             habitImportProgress = null
             sync.scheduleExport()
+            cloudSync.onLocalWrite()
             if (!isFinishing && !isDestroyed) SahlUi.dialog(this, getString(R.string.import_ticktick_habits),
                 getString(R.string.import_ticktick_habits_done, result.habitsCreated, result.habitsUpdated,
                     result.logsImported, result.skippedRows))
