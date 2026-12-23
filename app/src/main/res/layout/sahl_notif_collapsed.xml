@@ -29,6 +29,8 @@
                 android:layout_height="wrap_content"
                 android:textSize="14sp"
                 android:textColor="#FFFFFFFF"
+                android:textAlignment="viewStart"
+                android:textDirection="firstStrong"
                 android:maxLines="1"
                 android:ellipsize="end"
                 android:textStyle="bold" />
@@ -40,6 +42,8 @@
                 android:layout_height="wrap_content"
                 android:textSize="12sp"
                 android:textColor="#CCFFFFFF"
+                android:textAlignment="viewStart"
+                android:textDirection="firstStrong"
                 android:maxLines="1"
                 android:ellipsize="end"
                 android:layout_marginTop="2dp" />
@@ -56,12 +60,13 @@
             android:maxLines="1"
             android:ellipsize="end"
             android:textStyle="bold"
+            android:textDirection="locale"
             android:background="@drawable/bg_sahl_notif_status"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
             android:paddingTop="2dp"
             android:paddingBottom="2dp"
-            android:maxWidth="104dp"
+            android:maxWidth="124dp"
             android:gravity="center"
             android:visibility="gone" />
     </LinearLayout>

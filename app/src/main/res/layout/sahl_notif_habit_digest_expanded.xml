@@ -35,16 +35,29 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:background="@drawable/bg_sahl_notif_status"
+            android:background="@drawable/bg_sahl_notif_pill_mint"
             android:paddingStart="8dp"
             android:paddingEnd="8dp"
             android:paddingTop="2dp"
             android:paddingBottom="2dp"
             android:textSize="11sp"
             android:textStyle="bold"
-            android:textColor="#FFF5C84C"
-            android:maxLines="1" />
+            android:textColor="#FF1FD199"
+            android:textDirection="locale"
+            android:maxLines="1"
+            android:ellipsize="end" />
     </LinearLayout>
+
+    <ProgressBar
+        android:id="@+id/sahl_hd_progress"
+        style="@android:style/Widget.ProgressBar.Horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="4dp"
+        android:layout_marginTop="7dp"
+        android:progressDrawable="@drawable/bg_sahl_notif_progress"
+        android:indeterminate="false"
+        android:max="100"
+        android:visibility="gone" />
 
     <LinearLayout
         android:id="@+id/sahl_hd_panel"

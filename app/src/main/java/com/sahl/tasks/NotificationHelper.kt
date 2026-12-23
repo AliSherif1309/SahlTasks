@@ -306,6 +306,25 @@ internal object NotificationHelper {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+    /** Counts tasks completed today whose due date belongs to Today/Overdue (excluding undated Inbox and future tasks). */
+    internal fun statusBarDoneTodayCount(
+        allTasks: List<Task>,
+        today: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Int {
+        val startOfTodayMs = java.time.LocalDate.ofEpochDay(today).atStartOfDay(zone).toInstant().toEpochMilli()
+        val startOfTomorrowMs = java.time.LocalDate.ofEpochDay(today + 1).atStartOfDay(zone).toInstant().toEpochMilli()
+        return allTasks.count { task ->
+            task.isCompleted &&
+                task.trashedAt == 0L &&
+                task.deletedAt == 0L &&
+                task.completedAt >= startOfTodayMs &&
+                task.completedAt < startOfTomorrowMs &&
+                task.dueDateEpochDay != null &&
+                task.dueDateEpochDay <= today
+        }
+    }
+
     /** Orders Today/Digest items so due-today (and recurring) tasks are never buried under overdue backlog. */
     internal fun prioritizeTodayDigestTasks(
         openTasks: List<Task>,
@@ -388,6 +407,8 @@ internal object NotificationHelper {
             if (doneToday > 0) {
                 setViewVisibility(R.id.sahl_sb_done_count, View.VISIBLE)
                 setTextViewText(R.id.sahl_sb_done_count, localized.getString(R.string.status_bar_done_count, Fmt.number(localized, doneToday)))
+            } else {
+                setViewVisibility(R.id.sahl_sb_done_count, View.GONE)
             }
             val first = topTasks.firstOrNull()
             if (first != null) {
@@ -434,6 +455,8 @@ internal object NotificationHelper {
                             Fmt.number(localized, totalScope),
                         ),
                     )
+                } else {
+                    setViewVisibility(R.id.sahl_sb_progress_label, View.GONE)
                 }
             }
             if (topTasks.isEmpty()) {
