@@ -75,9 +75,9 @@ class TaskReminderReceiver : BroadcastReceiver() {
                         val all = db.tasks()
                         val open = all.filter { !it.isCompleted && it.trashedAt == 0L }
                         val todayDate = java.time.LocalDate.now()
-                        val startOfTodayMs = todayDate.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-                        val completedToday = all.count { it.isCompleted && it.trashedAt == 0L && it.completedAt >= startOfTodayMs }
-                        NotificationHelper.refreshStatusBar(repo.app, open, todayDate.toEpochDay(), force = true, completedToday = completedToday)
+                        val todayEpochDay = todayDate.toEpochDay()
+                        val completedToday = NotificationHelper.statusBarDoneTodayCount(all, todayEpochDay)
+                        NotificationHelper.refreshStatusBar(repo.app, open, todayEpochDay, force = true, completedToday = completedToday)
                     }
                     return@io
                 }

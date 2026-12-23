@@ -257,6 +257,7 @@
     <string name="habit_reminder_count">الهدف: %1$d</string>
     <string name="habit_log_done">تسجيل الإنجاز</string>
     <string name="habit_digest_title">عادات اليوم المتبقية: %1$s</string>
+    <string name="habit_digest_done_progress">%1$s / %2$s مكتمل</string>
     <string name="habit_digest_action_done">تم: %1$s</string>
     <string name="habit_digest_progress">%1$s/%2$s</string>
     <string name="habit_digest_more">+%1$s عادات أخرى</string>

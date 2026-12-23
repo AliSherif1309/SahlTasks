@@ -70,8 +70,8 @@ object TaskScheduler {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val allTasks = db.tasks()
         val tasks = allTasks.filter { !it.isCompleted && it.trashedAt == 0L }
-        val startOfTodayMs = today.atStartOfDay(zone).toInstant().toEpochMilli()
-        val completedToday = allTasks.count { it.isCompleted && it.trashedAt == 0L && it.completedAt >= startOfTodayMs }
+        val day = today.toEpochDay()
+        val completedToday = NotificationHelper.statusBarDoneTodayCount(allTasks, day, zone)
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val previous = prefs.all
         val update = prefs.edit()
@@ -80,7 +80,6 @@ object TaskScheduler {
         val reminders = tasks.filter { task ->
             task.isPinnedNotification || task.reminderChoices().any { it is TaskReminder.BeforeDue }
         }
-        val day = today.toEpochDay()
         val anchorDay = reminders.asSequence().filter { it.prayerAnchor.isNotEmpty() }.mapNotNull { it.dueDateEpochDay }
             .filter { it >= day }.minOrNull()
         val queryPrayers = anchorDay != null && anchorDay <= day + 1
@@ -422,6 +421,11 @@ object TaskScheduler {
             .setAction(TaskReminderReceiver.HABIT_DISMISSED),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
+    private fun sortHabitsForDigest(habits: List<Habit>): List<Habit> =
+        habits.sortedWith(
+            compareBy<Habit>({ it.sortOrder }, { it.reminderTimes().firstOrNull() ?: Int.MAX_VALUE }, { it.name }),
+        )
+
     internal fun dueHabitsForDigest(
         habits: List<Habit>,
         logs: List<HabitLog>,
@@ -431,10 +435,7 @@ object TaskScheduler {
         postedToday: Set<String>,
     ): List<Habit> {
         val todayDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        return HabitEngine.dueIncompleteForDate(habits, logs, todayDate)
-            .sortedWith(
-                compareBy<Habit>({ it.sortOrder }, { it.reminderTimes().firstOrNull() ?: Int.MAX_VALUE }, { it.name }),
-            )
+        return sortHabitsForDigest(HabitEngine.dueIncompleteForDate(habits, logs, todayDate))
     }
 
     private fun refreshHabits(context: Context, db: TaskDb, now: Long, zone: ZoneId, silentRollover: Boolean = false) {
@@ -511,12 +512,22 @@ object TaskScheduler {
                 dismissHabit(context, habit.id)
             }
         }
-        val digestHabits = dueHabitsForDigest(habits, recentLogs, now, zone, prayers, postedToday)
+        val progress = HabitEngine.digestProgressForDate(habits, recentLogs, todayDate)
+        val digestHabits = sortHabitsForDigest(progress.remaining)
         if (digestHabits.isEmpty()) {
             notifications.cancel(HABIT_DIGEST_TAG, HABIT_DIGEST_ID)
         } else {
             val hasNewDue = digestHabits.any { it.id !in postedToday && hasDueHabitReminderToday(it, now, zone, prayers) }
-            if (postHabitDigest(context, digestHabits, logs, day, silent = silentRollover || !hasNewDue)) {
+            if (postHabitDigest(
+                    context,
+                    digestHabits,
+                    logs,
+                    day,
+                    silent = silentRollover || !hasNewDue,
+                    completedHabitsToday = progress.completedToday,
+                    totalHabitsDueToday = progress.totalDueToday,
+                )
+            ) {
                 postedToday.addAll(digestHabits.map { it.id })
             }
         }
@@ -567,20 +578,24 @@ object TaskScheduler {
     ): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)
         val habits = db.habits().filter { !it.isArchived && it.deletedAt == 0L }
-        val prayers = if (habits.any { it.prayerAnchor.isNotEmpty() }) AdhanUnionBridge.query(context) else emptyList()
         val todayDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val day = todayDate.toEpochDay()
         val logs = db.habitLogs(from = day, to = day)
-        val prefs = context.getSharedPreferences(HABIT_PREFS, Context.MODE_PRIVATE)
-        val posted = if (prefs.getLong("posted_day", Long.MIN_VALUE) == day) {
-            prefs.getStringSet("posted_today", emptySet()).orEmpty()
-        } else emptySet()
-        val due = dueHabitsForDigest(habits, logs, now, zone, prayers, posted)
+        val progress = HabitEngine.digestProgressForDate(habits, logs, todayDate)
+        val due = sortHabitsForDigest(progress.remaining)
         if (due.isEmpty()) {
             manager.cancel(HABIT_DIGEST_TAG, HABIT_DIGEST_ID)
             return false
         }
-        return postHabitDigest(context, due, logs.associateBy { it.habitId }, day, silent = silent)
+        return postHabitDigest(
+            context,
+            due,
+            logs.associateBy { it.habitId },
+            day,
+            silent = silent,
+            completedHabitsToday = progress.completedToday,
+            totalHabitsDueToday = progress.totalDueToday,
+        )
     }
 
     internal fun postHabitDigest(
@@ -589,6 +604,8 @@ object TaskScheduler {
         todayLogs: Map<String, HabitLog>,
         day: Long,
         silent: Boolean = false,
+        completedHabitsToday: Int = 0,
+        totalHabitsDueToday: Int = dueHabits.size + completedHabitsToday.coerceAtLeast(0),
     ): Boolean {
         if (dueHabits.isEmpty() || !canNotify(context)) return false
         val localized = SahlUi.localize(context)
@@ -603,8 +620,17 @@ object TaskScheduler {
                 HABIT_CHANNEL, localized.getString(R.string.habit_reminder_channel), NotificationManager.IMPORTANCE_HIGH,
             ).apply { enableVibration(true) })
         }
+        val totalDue = totalHabitsDueToday.coerceAtLeast(dueHabits.size)
+        val completedCount = completedHabitsToday.coerceIn(0, totalDue)
+        val progressPct = if (totalDue > 0) ((completedCount * 100) / totalDue).coerceIn(0, 100) else 0
+        val progressBadge = localized.getString(
+            R.string.habit_digest_done_progress,
+            Fmt.number(localized, completedCount),
+            Fmt.number(localized, totalDue),
+        )
+        val remainingTitle = localized.getString(R.string.habit_digest_title, Fmt.number(localized, dueHabits.size))
         val single = dueHabits.singleOrNull()
-        val title = single?.name ?: localized.getString(R.string.habit_digest_title, Fmt.number(localized, dueHabits.size))
+        val title = single?.name ?: remainingTitle
         val collapsedBody = if (single != null) {
             val target = if (single.goalType == HabitGoal.CHECK) 1 else single.targetCount.coerceAtLeast(1)
             if (single.goalType == HabitGoal.COUNT) localized.getString(R.string.habit_reminder_count, target)
@@ -616,10 +642,24 @@ object TaskScheduler {
             setTextViewText(R.id.sahl_notif_title, title)
             setTextViewText(R.id.sahl_notif_subtitle, collapsedBody)
             setViewVisibility(R.id.sahl_notif_subtitle, android.view.View.VISIBLE)
+            if (totalDue > 0) {
+                setViewVisibility(R.id.sahl_notif_status, android.view.View.VISIBLE)
+                setTextViewText(R.id.sahl_notif_status, progressBadge)
+                setInt(R.id.sahl_notif_status, "setBackgroundResource", R.drawable.bg_sahl_notif_pill_mint)
+                setTextColor(R.id.sahl_notif_status, 0xFF1FD199.toInt())
+            }
         }
         val expanded = android.widget.RemoteViews(localized.packageName, R.layout.sahl_notif_habit_digest_expanded).apply {
-            setTextViewText(R.id.sahl_hd_title, localized.getString(R.string.habit_today_title))
-            setTextViewText(R.id.sahl_hd_pill, Fmt.number(localized, dueHabits.size))
+            setTextViewText(R.id.sahl_hd_title, remainingTitle)
+            if (totalDue > 0) {
+                setViewVisibility(R.id.sahl_hd_pill, android.view.View.VISIBLE)
+                setTextViewText(R.id.sahl_hd_pill, progressBadge)
+                setViewVisibility(R.id.sahl_hd_progress, android.view.View.VISIBLE)
+                setProgressBar(R.id.sahl_hd_progress, 100, progressPct, false)
+            } else {
+                setViewVisibility(R.id.sahl_hd_pill, android.view.View.GONE)
+                setViewVisibility(R.id.sahl_hd_progress, android.view.View.GONE)
+            }
             val rows = intArrayOf(R.id.sahl_hd_row_1, R.id.sahl_hd_row_2, R.id.sahl_hd_row_3, R.id.sahl_hd_row_4, R.id.sahl_hd_row_5)
             val divs = intArrayOf(0, R.id.sahl_hd_div_2, R.id.sahl_hd_div_3, R.id.sahl_hd_div_4, R.id.sahl_hd_div_5)
             val checks = intArrayOf(R.id.sahl_hd_check_1, R.id.sahl_hd_check_2, R.id.sahl_hd_check_3, R.id.sahl_hd_check_4, R.id.sahl_hd_check_5)

@@ -100,11 +100,30 @@ object HabitEngine {
     }
     internal fun isDueIncompleteForDate(h: Habit, logsByHabit: Map<String, HabitLog>, date: LocalDate): Boolean =
         !h.isArchived && h.deletedAt == 0L && scheduled(h, date) && !isCompletedForDate(h, logsByHabit, date)
-    internal fun dueIncompleteForDate(habits: List<Habit>, logs: List<HabitLog>, date: LocalDate): List<Habit> {
+    internal data class DigestProgress(
+        val completedToday: Int,
+        val totalDueToday: Int,
+        val remaining: List<Habit>,
+    )
+
+    internal fun digestProgressForDate(
+        habits: List<Habit>,
+        logs: List<HabitLog>,
+        date: LocalDate,
+    ): DigestProgress {
         val day = date.toEpochDay()
         val todayLogs = logs.filter { it.epochDay == day && it.deletedAt == 0L }.associateBy { it.habitId }
-        return habits.filter { isDueIncompleteForDate(it, todayLogs, date) }
+        val scheduledToday = habits.filter { !it.isArchived && it.deletedAt == 0L && scheduled(it, date) }
+        val remaining = scheduledToday.filter { !isCompletedForDate(it, todayLogs, date) }
+        return DigestProgress(
+            completedToday = scheduledToday.size - remaining.size,
+            totalDueToday = scheduledToday.size,
+            remaining = remaining,
+        )
     }
+
+    internal fun dueIncompleteForDate(habits: List<Habit>, logs: List<HabitLog>, date: LocalDate): List<Habit> =
+        digestProgressForDate(habits, logs, date).remaining
     internal fun isScheduledIndicator(h: Habit, date: LocalDate, status: HabitDayStatus, start: LocalDate?): Boolean {
         if (status == HabitDayStatus.DONE || status == HabitDayStatus.PARTIAL || status == HabitDayStatus.MISSED) return false
         if (start != null && date < start) return false
