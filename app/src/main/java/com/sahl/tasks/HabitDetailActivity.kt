@@ -488,7 +488,10 @@ internal class HabitEditor(
     initial: Habit,
     saved: Bundle? = null,
     includeNotes: Boolean = false,
+    showTemplates: Boolean = false,
+    prayerEntries: List<AdhanUnionBridge.Prayer> = emptyList(),
 ) : LinearLayout(activity) {
+    private var livePrayerEntries: List<AdhanUnionBridge.Prayer> = prayerEntries
     private val locale get() = activity.resources.configuration.locales[0]
     private var frequency = saved?.getString("frequency")?.let(HabitFrequency::valueOf) ?: initial.frequencyType
     private var goal = saved?.getString("goal")?.let(HabitGoal::valueOf) ?: initial.goalType
@@ -500,9 +503,15 @@ internal class HabitEditor(
     private var reminders = normalizeHabitReminderTimes(saved?.getIntArray("reminders")?.toList() ?: initial.reminderTimes())
     private var prayer = saved?.getString("prayer") ?: initial.prayerAnchor
     private var promptNoteOnCheckIn = saved?.getBoolean("promptNoteOnCheckIn") ?: initial.promptNoteOnCheckIn
+    private var selectedTemplateId: String? = saved?.getString("selectedTemplateId")
     private val name = input(R.string.habit_name, saved?.getString("name") ?: initial.name)
     private val notes = if (includeNotes) input(R.string.hd_notes, saved?.getString("notes") ?: initial.notes, multiline = true) else null
     private val unit = input(R.string.hd_unit, saved?.getString("unit") ?: initial.unitLabel)
+    private val templateRow = activity.habitRow().apply { tag = "habit_quick_templates_row" }
+    private val frequencyRowHost = activity.habitColumn()
+    private val goalRowHost = activity.habitColumn()
+    private val swatchRowHost = activity.habitColumn()
+    private val prayerRowHost = activity.habitColumn()
     private val weekdayPicker = activity.habitColumn().apply { tag = "habit_weekday_picker" }
     private val weekdayError = SahlUi.label(activity, activity.getString(R.string.hd_select_day), p, 13f, color = p.red).apply {
         visibility = View.GONE
@@ -517,44 +526,145 @@ internal class HabitEditor(
     init {
         orientation = VERTICAL
         isFocusableInTouchMode = true
+        if (showTemplates) {
+            addView(heading(R.string.habit_quick_templates), SahlUi.lp(top = 0, bottom = dp(6)))
+            addView(HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(templateRow)
+            }, SahlUi.lp(bottom = dp(12)))
+            renderTemplates()
+        }
         addInput(R.string.habit_name, name, top = 0)
         notes?.let { addInput(R.string.hd_notes, it) }
         addView(heading(R.string.hd_frequency), SahlUi.lp(top = dp(14), bottom = dp(5)))
-        addView(choices(listOf(HabitFrequency.DAILY to R.string.habit_daily,
-            HabitFrequency.WEEKDAYS to R.string.hd_custom_weekdays, HabitFrequency.WEEKLY_TARGET to R.string.hd_weekly), frequency) {
-            frequency = it
-            updateVisibility()
-        })
+        addView(frequencyRowHost)
         weekdayPicker.addView(weekdayChips())
         weekdayPicker.addView(weekdayError, SahlUi.lp(top = dp(4)))
         addView(weekdayPicker, SahlUi.lp(top = dp(6)))
         addView(weeklyPicker, SahlUi.lp(top = dp(6)))
         addView(heading(R.string.hd_goal), SahlUi.lp(top = dp(14), bottom = dp(5)))
-        addView(choices(listOf(HabitGoal.CHECK to R.string.hd_check_off, HabitGoal.COUNT to R.string.habit_count), goal) {
-            goal = it
-            updateVisibility()
-        })
+        addView(goalRowHost)
         countPicker.addView(heading(R.string.habit_target), SahlUi.lp(top = dp(8), bottom = dp(5)))
         countPicker.addView(HabitStepper(activity, p, R.string.habit_target, target, 1..Int.MAX_VALUE, editable = true) { target = it })
         countPicker.addInput(R.string.hd_unit, unit)
         addView(countPicker)
         addView(heading(R.string.hd_color), SahlUi.lp(top = dp(14)))
-        addView(swatches())
+        addView(swatchRowHost)
         addView(heading(R.string.hd_reminder), SahlUi.lp(top = dp(14), bottom = dp(5)))
         addView(reminderSection)
-        renderReminders()
         addView(heading(R.string.hd_prayer), SahlUi.lp(top = dp(14), bottom = dp(5)))
-        val prayers = listOf("" to R.string.none, "fajr" to R.string.prayer_fajr, "dhuhr" to R.string.prayer_dhuhr,
-            "asr" to R.string.prayer_asr, "maghrib" to R.string.prayer_maghrib, "isha" to R.string.prayer_isha)
-        addView(HorizontalScrollView(activity).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(choices(prayers, prayer.substringBefore(':').lowercase(), segmented = false) { prayer = it })
-        })
+        addView(prayerRowHost)
         addView(promptNoteSection, SahlUi.lp(top = dp(14)))
+        renderChoiceRows()
+        renderReminders()
         renderPromptNoteToggle()
         updateVisibility()
         SahlUi.applyFont(this)
     }
+
+    private fun renderChoiceRows() {
+        frequencyRowHost.removeAllViews()
+        frequencyRowHost.addView(choices(listOf(HabitFrequency.DAILY to R.string.habit_daily,
+            HabitFrequency.WEEKDAYS to R.string.hd_custom_weekdays, HabitFrequency.WEEKLY_TARGET to R.string.hd_weekly), frequency) {
+            frequency = it
+            updateVisibility()
+        })
+        goalRowHost.removeAllViews()
+        goalRowHost.addView(choices(listOf(HabitGoal.CHECK to R.string.hd_check_off, HabitGoal.COUNT to R.string.habit_count), goal) {
+            goal = it
+            updateVisibility()
+        })
+        swatchRowHost.removeAllViews()
+        swatchRowHost.addView(swatches())
+        prayerRowHost.removeAllViews()
+        val prayers = listOf(
+            "" to R.string.none,
+            "FAJR:+15" to R.string.prayer_after_fajr,
+            "DHUHR:+15" to R.string.prayer_after_dhuhr,
+            "ASR:+15" to R.string.prayer_after_asr,
+            "MAGHRIB:+15" to R.string.prayer_after_maghrib,
+            "ISHA:+15" to R.string.prayer_after_isha,
+        )
+        val selectedPrayerKey = prayer.substringBefore(':').uppercase().let { key ->
+            if (key.isEmpty()) "" else "$key:+15"
+        }
+        prayerRowHost.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(choices(prayers, selectedPrayerKey, segmented = false) { picked ->
+                prayer = picked
+                if (picked.isNotEmpty() && reminders.isEmpty()) {
+                    SahlPrayerStateClient.resolveAnchorTimeMinutes(
+                        picked, java.time.LocalDate.now().toEpochDay(), livePrayerEntries
+                    )?.let { resolved ->
+                        reminders = normalizeHabitReminderTimes(listOf(resolved))
+                        renderReminders()
+                    }
+                }
+            })
+        })
+        SahlUi.applyFont(frequencyRowHost)
+        SahlUi.applyFont(goalRowHost)
+        SahlUi.applyFont(swatchRowHost)
+        SahlUi.applyFont(prayerRowHost)
+    }
+
+    private fun renderTemplates() {
+        templateRow.removeAllViews()
+        val emeraldBg = if (p.dark) 0xFF0E2A22.toInt() else p.greenSoft
+        val goldAccent = 0xFFE5BC54.toInt()
+        WorshipHabitTemplates.all.forEachIndexed { idx, tpl ->
+            val active = selectedTemplateId == tpl.id
+            val chip = SahlUi.label(activity, activity.getString(tpl.titleRes), p, 13f, bold = true).apply {
+                gravity = Gravity.CENTER
+                minHeight = dp(40)
+                setPadding(dp(14), dp(6), dp(14), dp(6))
+                setTextColor(if (active) (if (p.dark) goldAccent else SahlUi.EMERALD_DEEP) else p.ink)
+                background = SahlUi.ripple(
+                    SahlUi.shape(
+                        if (active) emeraldBg else p.surfaceAlt,
+                        dp(20),
+                        dp(1),
+                        if (active) goldAccent else p.ring
+                    ),
+                    HABIT_EMERALD,
+                    dp(20),
+                )
+                setOnClickListener { applyTemplate(tpl) }
+            }
+            templateRow.addView(chip, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, start = if (idx > 0) dp(8) else 0))
+        }
+        SahlUi.applyFont(templateRow)
+    }
+
+    private fun applyTemplate(tpl: WorshipHabitTemplates.Template) {
+        val title = activity.getString(tpl.titleRes)
+        val prefilled = WorshipHabitTemplates.toHabit(
+            template = tpl,
+            title = title,
+            dayEpoch = java.time.LocalDate.now().toEpochDay(),
+            prayers = livePrayerEntries,
+        )
+        selectedTemplateId = tpl.id
+        name.setText(prefilled.name)
+        name.error = null
+        frequency = prefilled.frequencyType
+        goal = prefilled.goalType
+        target = prefilled.targetCount
+        color = prefilled.colorHex
+        prayer = prefilled.prayerAnchor
+        reminders = normalizeHabitReminderTimes(prefilled.reminderTimes())
+        renderTemplates()
+        renderChoiceRows()
+        renderReminders()
+        updateVisibility()
+    }
+
+    fun updatePrayerEntries(entries: List<AdhanUnionBridge.Prayer>) {
+        livePrayerEntries = entries
+    }
+
+    fun selectedCompanionPackage(): String? =
+        WorshipHabitTemplates.all.firstOrNull { it.id == selectedTemplateId }?.companionPackage
 
     private fun renderPromptNoteToggle() {
         promptNoteSection.removeAllViews()
@@ -781,6 +891,7 @@ internal class HabitEditor(
         putIntArray("reminders", reminders.toIntArray())
         putString("prayer", prayer)
         putBoolean("promptNoteOnCheckIn", promptNoteOnCheckIn)
+        putString("selectedTemplateId", selectedTemplateId)
     }
 }
 

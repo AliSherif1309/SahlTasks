@@ -486,4 +486,26 @@
     <string name="cloud_sync_unavailable">Google Sign-In is unavailable on this device.</string>
     <string name="cloud_sync_auth_failed">Could not sign in with Google. Please try again.</string>
     <string name="cloud_sync_signed_in_msg">Signed in. Syncing your tasks and habits…</string>
+    <string name="habit_quick_templates">Quick Templates</string>
+    <string name="tpl_habit_adhkar">Morning &amp; Evening Adhkar</string>
+    <string name="tpl_habit_quran">Daily Quran Wird</string>
+    <string name="tpl_habit_duha">Duha Prayer</string>
+    <string name="tpl_habit_witr">Witr Prayer</string>
+    <string name="tpl_habit_silat_rahim">Silat al-Rahim</string>
+    <string name="companion_open_adhan">Open SahlAdhan</string>
+    <string name="companion_open_quran">Open SahlQuran</string>
+    <string name="companion_open_phone">Call with SahlPhone</string>
+    <string name="prayer_after_fajr">After Fajr</string>
+    <string name="prayer_after_dhuhr">After Dhuhr</string>
+    <string name="prayer_after_asr">After Asr</string>
+    <string name="prayer_after_maghrib">After Maghrib</string>
+    <string name="prayer_after_isha">After Isha</string>
+    <string name="prayer_after_with_time">%1$s (%2$s)</string>
+    <string name="prayer_custom_offsets">Custom offset via SahlAdhan</string>
+    <string name="whisper_morning">O Allah, bless my nation in its early morning</string>
+    <string name="whisper_friday">O Allah, send blessings upon our Prophet Muhammad</string>
+    <string name="whisper_general">Glory be to Allah and praise Him</string>
+    <string name="gentle_remembrance_title">Gentle Remembrance</string>
+    <string name="gentle_remembrance_desc">Show one calm daily whisper when Today or Inbox is empty.</string>
+    <string name="gentle_remembrance_paused_by_adhan">Paused by SahlAdhan. Turn it back on in SahlAdhan to resume.</string>
 </resources>

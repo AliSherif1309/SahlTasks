@@ -105,6 +105,7 @@ class SettingsActivity : SahlActivity() {
         body.addView(completionSoundCard(), SahlUi.lp(bottom = dp(12)))
         body.addView(statusBarCard(), SahlUi.lp(bottom = dp(12)))
         body.addView(overdueSortOrderCard(), SahlUi.lp(bottom = dp(12)))
+        body.addView(gentleRemembranceCard(), SahlUi.lp(bottom = dp(12)))
         body.addView(briefingCard(), SahlUi.lp(bottom = dp(16)))
 
         // ---- Folder Sync ----
@@ -272,6 +273,51 @@ class SettingsActivity : SahlActivity() {
             SahlUi.applyFont(card)
         }
         render()
+        return card
+    }
+
+    private fun gentleRemembranceCard(): LinearLayout {
+        val card = SahlUi.card(this, p, padDp = 8)
+        var unionState = SahlPrayerStateClient.fallbackState()
+        fun render() {
+            val localEnabled = SahlPrayerStateClient.isLocalGentleRemembranceEnabled(this)
+            val pausedByAdhan = unionState.fromUnion && !unionState.gentleRemembranceEnabled
+            val effectiveEnabled = SahlPrayerStateClient.isGentleRemembranceActive(localEnabled, unionState)
+            card.removeAllViews()
+            card.addView(
+                SahlUi.toggleRow(
+                    this,
+                    p,
+                    getString(R.string.gentle_remembrance_title),
+                    R.drawable.ic_moon,
+                    effectiveEnabled,
+                ) {
+                    if (pausedByAdhan) {
+                        Toast.makeText(this, R.string.gentle_remembrance_paused_by_adhan, Toast.LENGTH_SHORT).show()
+                    } else {
+                        SahlPrayerStateClient.setLocalGentleRemembranceEnabled(this, !localEnabled)
+                        render()
+                    }
+                }.apply { tag = "gentle_remembrance_toggle_row" }
+            )
+            val descRes = if (pausedByAdhan) {
+                R.string.gentle_remembrance_paused_by_adhan
+            } else {
+                R.string.gentle_remembrance_desc
+            }
+            card.addView(
+                SahlUi.label(this, getString(descRes), p, 12.5f, color = if (pausedByAdhan) p.gold else p.muted),
+                SahlUi.lp(start = dp(10), end = dp(10), bottom = dp(6))
+            )
+            SahlUi.applyFont(card)
+        }
+        render()
+        repo.io({ SahlPrayerStateClient.query(applicationContext) }, { state ->
+            if (!isFinishing && !isDestroyed) {
+                unionState = state
+                render()
+            }
+        })
         return card
     }
 

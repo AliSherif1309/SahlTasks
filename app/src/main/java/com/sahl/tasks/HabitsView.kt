@@ -453,6 +453,27 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
             entry.recentMissed?.let { missed ->
                 info.addView(missedBadge(h, missed, today, target, logs), LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(6) })
             }
+            val companion = WorshipHabitTemplates.companionFor(activity, h)
+            if (companion != null && SahlPrayerStateClient.isPackageInstalled(activity, companion.first)) {
+                val (pkg, actionRes) = companion
+                val goldAccent = 0xFFE5BC54.toInt()
+                val actionChip = LinearLayout(activity).apply {
+                    tag = "habit_companion_action"
+                    orientation = HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    background = SahlUi.ripple(
+                        SahlUi.shape(if (p.dark) 0xFF0E2A22.toInt() else p.greenSoft, dp(14), dp(1), if (p.dark) goldAccent else p.green),
+                        p.green,
+                        dp(14),
+                    )
+                    addView(SahlUi.icon(activity, R.drawable.ic_send, if (p.dark) goldAccent else p.green, 13),
+                        LayoutParams(dp(13), dp(13)).apply { marginEnd = dp(5) })
+                    addView(label(text(actionRes), 12f, bold = true, color = if (p.dark) goldAccent else p.green))
+                    setOnClickListener { SahlPrayerStateClient.launchCompanionApp(activity, pkg) }
+                }
+                info.addView(actionChip, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+            }
         }
         row.addView(info, LayoutParams(0, WRAP_CONTENT, 1f))
         if (!archived && h.goalType == HabitGoal.CHECK) {
@@ -632,13 +653,16 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
     }
     fun createHabit() {
         val initial = Habit(Ids.uuid(), "", weekdaysCsv = "1,2,3,4,5", colorHex = "#0D9488")
-        val editor = HabitEditor(activity, p, initial)
+        val editor = HabitEditor(activity, p, initial, showTemplates = true)
         lateinit var sheet: android.app.Dialog
         sheet = SahlUi.bottomSheet(activity, text(R.string.habit_create), editor, listOf(
             SahlUi.Action(text(R.string.cancel)),
             SahlUi.Action(text(R.string.save), primary = true, dismiss = false) {
                 editor.read(initial)?.let { habit ->
                     sheet.dismiss()
+                    editor.selectedCompanionPackage()?.let { pkg ->
+                        WorshipHabitTemplates.bindCompanion(activity, habit.id, pkg)
+                    }
                     val stamp = repo.stamp()
                     repo.saveHabit(habit.copy(createdAt = stamp, updatedAt = stamp)) {
                         showArchived = false
@@ -648,5 +672,10 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
                 }
             }
         ))
+        repo.io({ AdhanUnionBridge.query(activity.applicationContext) }, { entries ->
+            if (!activity.isFinishing && !activity.isDestroyed && sheet.isShowing && entries.isNotEmpty()) {
+                editor.updatePrayerEntries(entries)
+            }
+        })
     }
 }

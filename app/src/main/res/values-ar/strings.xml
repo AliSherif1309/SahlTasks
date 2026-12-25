@@ -486,4 +486,26 @@
     <string name="cloud_sync_unavailable">تسجيل الدخول بحساب جوجل غير متاح على هذا الجهاز.</string>
     <string name="cloud_sync_auth_failed">تعذّر تسجيل الدخول بحساب جوجل. يُرجى المحاولة مجددًا.</string>
     <string name="cloud_sync_signed_in_msg">تم تسجيل الدخول. جارٍ مزامنة مهامك وعاداتك…</string>
+    <string name="habit_quick_templates">قوالب جاهزة</string>
+    <string name="tpl_habit_adhkar">أذكار الصباح والمساء</string>
+    <string name="tpl_habit_quran">ورد القرآن اليومي</string>
+    <string name="tpl_habit_duha">صلاة الضحى</string>
+    <string name="tpl_habit_witr">صلاة الوتر</string>
+    <string name="tpl_habit_silat_rahim">صلة الرحم</string>
+    <string name="companion_open_adhan">افتح سهل أذان</string>
+    <string name="companion_open_quran">افتح سهل قرآن</string>
+    <string name="companion_open_phone">اتصل عبر سهل هاتف</string>
+    <string name="prayer_after_fajr">بعد الفجر</string>
+    <string name="prayer_after_dhuhr">بعد الظهر</string>
+    <string name="prayer_after_asr">بعد العصر</string>
+    <string name="prayer_after_maghrib">بعد المغرب</string>
+    <string name="prayer_after_isha">بعد العشاء</string>
+    <string name="prayer_after_with_time">%1$s (%2$s)</string>
+    <string name="prayer_custom_offsets">مدة مخصصة عبر سهل أذان</string>
+    <string name="whisper_morning">اللهم بارك لأمتي في بكورها</string>
+    <string name="whisper_friday">اللهم صلِّ على نبينا محمد</string>
+    <string name="whisper_general">سبحان الله وبحمده</string>
+    <string name="gentle_remembrance_title">التذكير اللطيف</string>
+    <string name="gentle_remembrance_desc">يعرض تذكيرًا هادئًا واحدًا في شاشتَي اليوم وصندوق الوارد عندما تكون فارغة.</string>
+    <string name="gentle_remembrance_paused_by_adhan">متوقف تلقائيًا من سهل أذان. فعّله هناك لاستئنافه.</string>
 </resources>
