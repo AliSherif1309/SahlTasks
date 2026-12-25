@@ -1,5 +1,7 @@
 package com.sahl.tasks
 
+import android.app.NotificationManager
+import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -22,6 +24,11 @@ class TaskReminderReceiver : BroadcastReceiver() {
         const val COMPLETE = "com.sahl.tasks.COMPLETE"
         const val SNOOZE_15 = "com.sahl.tasks.SNOOZE_15"
         const val SNOOZE_60 = "com.sahl.tasks.SNOOZE_60"
+        const val CAR_MARK_AS_READ = "com.sahl.tasks.CAR_MARK_AS_READ"
+        const val CAR_REPLY = "com.sahl.tasks.CAR_REPLY"
+        const val EXTRA_CAR_ITEM_TYPE = "car_item_type"
+        const val EXTRA_CAR_NOTIF_TAG = "car_notif_tag"
+        const val EXTRA_CAR_NOTIF_ID = "car_notif_id"
         private val reschedule = setOf(
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_DATE_CHANGED, Intent.ACTION_MY_PACKAGE_REPLACED,
@@ -32,6 +39,57 @@ class TaskReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         val id = intent.data?.lastPathSegment
+        if (action == CAR_MARK_AS_READ) {
+            val tag = intent.getStringExtra(EXTRA_CAR_NOTIF_TAG)
+            val notifId = intent.getIntExtra(EXTRA_CAR_NOTIF_ID, 0)
+            context.getSystemService(NotificationManager::class.java).cancel(tag, notifId)
+            return
+        }
+        if (action == CAR_REPLY) {
+            val tag = intent.getStringExtra(EXTRA_CAR_NOTIF_TAG)
+            val notifId = intent.getIntExtra(EXTRA_CAR_NOTIF_ID, 0)
+            val reply = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(NotificationHelper.CAR_REPLY_KEY)
+            val itemType = intent.getStringExtra(EXTRA_CAR_ITEM_TYPE)
+            if (!CarConnectionDetector.isCompleteReply(reply) || itemType == "test" || id == null) {
+                context.getSystemService(NotificationManager::class.java).cancel(tag, notifId)
+                return
+            }
+            val result = goAsync()
+            val repo = TaskRepo.get(context)
+            repo.io({ db ->
+                when (itemType) {
+                    "task" -> {
+                        db.setCompleted(id, true, System.currentTimeMillis(), repo.stamp())
+                        SahlSound.playComplete(repo.app)
+                        TaskScheduler.dismiss(repo.app, id)
+                    }
+                    "habit", "habit_catchup" -> {
+                        val habit = db.habits().firstOrNull { it.id == id && !it.isArchived && it.deletedAt == 0L }
+                        if (habit != null) {
+                            val day = intent.getLongExtra(EXTRA_EPOCH_DAY, java.time.LocalDate.now().toEpochDay())
+                            val old = db.habitLogs(id, day, day).firstOrNull()
+                            val value = if (habit.goalType == HabitGoal.CHECK) 1 else maxOf(old?.value ?: 0, habit.targetCount.coerceAtLeast(1))
+                            db.upsert(HabitLog(id, day, value, old?.note.orEmpty(), repo.stamp()))
+                            SahlSound.playComplete(repo.app)
+                        }
+                        repo.app.getSystemService(NotificationManager::class.java).cancel(tag, notifId)
+                        TaskScheduler.dismissHabit(repo.app, id)
+                        TaskScheduler.dismissHabitCatchup(repo.app, id)
+                    }
+                }
+                repo.refreshSurfaces(db)
+            }, {
+                try {
+                    FolderSyncManager.get(repo.app).scheduleExport()
+                } finally {
+                    result?.finish()
+                }
+            }, {
+                Log.w("SahlTasks", "Car reply action failed", it)
+                result?.finish()
+            })
+            return
+        }
         when (action) {
             COMPLETE, UNPIN, PINNED_DISMISSED, SNOOZE_15, SNOOZE_60, HABIT_REMINDER, HABIT_CATCHUP_REMINDER, HABIT_DONE -> if (id == null) return
             HABIT_DISMISSED, REMINDER, BOUNDARY, BRIEFING, STATUS_BAR_DISMISSED, HIDE_STATUS_BAR -> Unit

@@ -29,6 +29,9 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/SahlTheme">
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
         <provider android:name=".UpdateProvider" android:authorities="${applicationId}.updates"
             android:exported="false" android:grantUriPermissions="true" />
         <activity
