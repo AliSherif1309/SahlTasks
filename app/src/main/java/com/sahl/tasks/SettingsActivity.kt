@@ -31,6 +31,7 @@ class SettingsActivity : SahlActivity() {
         private const val REQ_IMPORT_BACKUP = 104
         private const val REQ_TICKTICK_HABITS = 105
         private const val REQ_BRIEFING_PREVIEW = 213
+        private const val REQ_CAR_TEST_ALERT = 214
     }
 
     private lateinit var updates: AppUpdates
@@ -104,6 +105,7 @@ class SettingsActivity : SahlActivity() {
 
         body.addView(completionSoundCard(), SahlUi.lp(bottom = dp(12)))
         body.addView(statusBarCard(), SahlUi.lp(bottom = dp(12)))
+        body.addView(carAlertsCard(), SahlUi.lp(bottom = dp(12)))
         body.addView(overdueSortOrderCard(), SahlUi.lp(bottom = dp(12)))
         body.addView(gentleRemembranceCard(), SahlUi.lp(bottom = dp(12)))
         body.addView(briefingCard(), SahlUi.lp(bottom = dp(16)))
@@ -209,6 +211,7 @@ class SettingsActivity : SahlActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_BRIEFING_PREVIEW) previewBriefing()
+        if (requestCode == REQ_CAR_TEST_ALERT) sendTestCarAlert()
         if (requestCode == TasksToolsHub.NOTIFICATION_REQUEST || requestCode == NotificationHelper.PERMISSION_REQUEST) {
             toolsHub.refresh()
             TaskScheduler.requestRefresh(this)
@@ -319,6 +322,39 @@ class SettingsActivity : SahlActivity() {
             }
         })
         return card
+    }
+
+    private fun carAlertsCard(): LinearLayout {
+        val card = SahlUi.card(this, p, padDp = 8)
+        fun render() {
+            val enabled = CarConnectionDetector.isEnabled(this)
+            card.removeAllViews()
+            card.addView(SahlUi.toggleRow(this, p, getString(R.string.car_alerts_title), R.drawable.ic_car, enabled) {
+                CarConnectionDetector.setEnabled(this, !enabled)
+                render()
+            })
+            card.addView(SahlUi.label(this, getString(R.string.car_alerts_desc), p, 12.5f, color = p.muted),
+                SahlUi.lp(start = dp(10), end = dp(10), bottom = dp(8)))
+            card.addView(SahlUi.chip(this, getString(R.string.car_alerts_test), R.drawable.ic_car, p, selected = true) {
+                if (!NotificationHelper.requestPermission(this, REQ_CAR_TEST_ALERT)) sendTestCarAlert()
+            }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, start = dp(10), bottom = dp(4)))
+            SahlUi.applyFont(card)
+        }
+        render()
+        return card
+    }
+
+    private fun sendTestCarAlert() {
+        if (!CarConnectionDetector.isEnabled(this)) {
+            Toast.makeText(this, R.string.car_alerts_disabled_toast, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val posted = NotificationHelper.postTestCarAlert(this)
+        Toast.makeText(
+            this,
+            if (posted) R.string.car_alerts_test_sent else R.string.briefing_preview_unavailable,
+            Toast.LENGTH_SHORT,
+        ).show()
     }
 
     private fun statusBarCard(): LinearLayout {

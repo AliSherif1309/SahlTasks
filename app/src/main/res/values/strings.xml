@@ -508,4 +508,16 @@
     <string name="gentle_remembrance_title">Gentle Remembrance</string>
     <string name="gentle_remembrance_desc">Show one calm daily whisper when Today or Inbox is empty.</string>
     <string name="gentle_remembrance_paused_by_adhan">Paused by SahlAdhan. Turn it back on in SahlAdhan to resume.</string>
+    <string name="car_alerts_title">Android Auto Alerts</string>
+    <string name="car_alerts_desc">Show due task and habit reminders as Android Auto alerts with reply to complete.</string>
+    <string name="car_alerts_test">Test Car Alert</string>
+    <string name="car_alerts_test_sent">Test car alert sent.</string>
+    <string name="car_alerts_disabled_toast">Enable Android Auto Alerts first.</string>
+    <string name="car_notif_channel">Android Auto reminders</string>
+    <string name="car_notif_sender">Sahl Tasks</string>
+    <string name="car_action_mark_read">Mark as read</string>
+    <string name="car_action_reply">Reply</string>
+    <string name="car_action_reply_hint">Say done to complete</string>
+    <string name="car_test_title">Sample Task Reminder</string>
+    <string name="car_test_body">Due at %1$s — reply done to complete</string>
 </resources>

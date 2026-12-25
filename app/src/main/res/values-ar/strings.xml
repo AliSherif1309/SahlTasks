@@ -508,4 +508,16 @@
     <string name="gentle_remembrance_title">التذكير اللطيف</string>
     <string name="gentle_remembrance_desc">يعرض تذكيرًا هادئًا واحدًا في شاشتَي اليوم وصندوق الوارد عندما تكون فارغة.</string>
     <string name="gentle_remembrance_paused_by_adhan">متوقف تلقائيًا من سهل أذان. فعّله هناك لاستئنافه.</string>
+    <string name="car_alerts_title">تنبيهات أندرويد أوتو</string>
+    <string name="car_alerts_desc">يعرض تذكيرات المهام والعادات المستحقة كإشعارات لأندرويد أوتو مع ميزة الرد للإنجاز.</string>
+    <string name="car_alerts_test">تجربة إشعار السيارة</string>
+    <string name="car_alerts_test_sent">تم إرسال إشعار السيارة التجريبي.</string>
+    <string name="car_alerts_disabled_toast">فعّل تنبيهات أندرويد أوتو أولًا.</string>
+    <string name="car_notif_channel">تذكيرات أندرويد أوتو</string>
+    <string name="car_notif_sender">سهل للمهام</string>
+    <string name="car_action_mark_read">تعيين كمقروء</string>
+    <string name="car_action_reply">رد</string>
+    <string name="car_action_reply_hint">قل تم لإنجاز المهمة</string>
+    <string name="car_test_title">تذكير مهمة تجريبي</string>
+    <string name="car_test_body">الموعد %1$s — رد بكلمة «تم» للإنجاز</string>
 </resources>

@@ -566,7 +566,32 @@ object TaskScheduler {
         } else mutableSetOf()
         posted.add(id)
         prefs.edit().putLong("posted_day", day).putStringSet("posted_today", posted).apply()
+        if (!silent && CarConnectionDetector.shouldUseCarNotification(context)) {
+            postHabitCarAlert(context, habit, day)
+        }
         return refreshHabitDigest(context, db, silent = silent, now = now, zone = zone)
+    }
+
+    private fun postHabitCarAlert(context: Context, habit: Habit, day: Long) {
+        val localized = SahlUi.localize(context)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        NotificationHelper.ensureCarChannel(localized, manager)
+        val dueTime = habit.reminderTimes().firstOrNull()?.let { Fmt.time(localized, it) }
+        val body = dueTime ?: if (habit.goalType == HabitGoal.COUNT) {
+            localized.getString(R.string.habit_reminder_count, habit.targetCount.coerceAtLeast(1))
+        } else {
+            localized.getString(R.string.habit_reminder_body)
+        }
+        val tag = "habit_car:${habit.id}"
+        val uri = habitUri(habit.id)
+        val markRead = NotificationHelper.carMarkReadIntent(context, habitRequestCode(habit.id, 6), uri, tag, 1)
+        val reply = NotificationHelper.carReplyIntent(context, habitRequestCode(habit.id, 7), uri, "habit", tag, 1, epochDay = day)
+        val notification = NotificationHelper.buildCarReminderNotification(
+            localized, habit.name, body, markRead, reply, habitDetail(context, habit.id),
+        )
+        try {
+            manager.notify(tag, 1, notification)
+        } catch (_: SecurityException) { }
     }
 
     internal fun refreshHabitDigest(
@@ -765,38 +790,50 @@ object TaskScheduler {
             HABIT_CHANNEL, localized.getString(R.string.habit_reminder_channel), NotificationManager.IMPORTANCE_HIGH,
         ).apply { enableVibration(true) })
         val body = localized.getString(R.string.habit_catchup_notif_body)
-        val logYesterdayAction = Notification.Action.Builder(
-            null,
-            localized.getString(R.string.habit_catchup_log_yesterday),
-            habitDoneBroadcast(context, id, yDay, requestCode = habitRequestCode(id, HABIT_CATCHUP_SLOT)),
-        ).build()
-        val logTodayAction = Notification.Action.Builder(
-            null,
-            localized.getString(R.string.habit_catchup_log_today),
-            habitBroadcast(context, TaskReminderReceiver.HABIT_DONE, id),
-        ).build()
-        val notification = NotificationHelper.alert(
-            localized,
-            Notification.Builder(localized, HABIT_CHANNEL),
-            habit.name,
-            body,
-            logYesterdayAction,
-            logTodayAction,
-        )
-            .setContentIntent(habitDetail(context, id))
-            .setAutoCancel(true)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .build()
+        val tag = HABIT_CATCHUP_TAG_PREFIX + id
+        val notification = if (CarConnectionDetector.shouldUseCarNotification(context)) {
+            NotificationHelper.ensureCarChannel(localized, manager)
+            val uri = habitUri(id)
+            val markRead = NotificationHelper.carMarkReadIntent(context, habitRequestCode(id, 6), uri, tag, 1)
+            val reply = NotificationHelper.carReplyIntent(context, habitRequestCode(id, 7), uri, "habit_catchup", tag, 1, epochDay = yDay)
+            NotificationHelper.buildCarReminderNotification(localized, habit.name, body, markRead, reply, habitDetail(context, id))
+        } else {
+            val logYesterdayAction = Notification.Action.Builder(
+                null,
+                localized.getString(R.string.habit_catchup_log_yesterday),
+                habitDoneBroadcast(context, id, yDay, requestCode = habitRequestCode(id, HABIT_CATCHUP_SLOT)),
+            ).build()
+            val logTodayAction = Notification.Action.Builder(
+                null,
+                localized.getString(R.string.habit_catchup_log_today),
+                habitBroadcast(context, TaskReminderReceiver.HABIT_DONE, id),
+            ).build()
+            NotificationHelper.alert(
+                localized,
+                Notification.Builder(localized, HABIT_CHANNEL),
+                habit.name,
+                body,
+                logYesterdayAction,
+                logTodayAction,
+            )
+                .setContentIntent(habitDetail(context, id))
+                .setAutoCancel(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .build()
+        }
         return try {
-            manager.notify(HABIT_CATCHUP_TAG_PREFIX + id, 1, notification)
+            manager.notify(tag, 1, notification)
             true
         } catch (_: SecurityException) {
             false
         }
     }
 
-    internal fun dismissHabit(context: Context, id: String) =
-        context.getSystemService(NotificationManager::class.java).cancel("habit:" + id, 1)
+    internal fun dismissHabit(context: Context, id: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.cancel("habit:" + id, 1)
+        manager.cancel("habit_car:" + id, 1)
+    }
 
     internal fun dismissHabitCatchup(context: Context, id: String) =
         context.getSystemService(NotificationManager::class.java).cancel(HABIT_CATCHUP_TAG_PREFIX + id, 1)
@@ -815,44 +852,58 @@ object TaskScheduler {
         context.getSystemService(NotificationManager::class.java).cancel(id, 0)
     }
 
-    private fun post(context: Context, manager: NotificationManager, task: Task): Boolean = try {
-        val localized = SahlUi.localize(context)
-        manager.createNotificationChannel(NotificationChannel(
-            CHANNEL, localized.getString(R.string.reminder_channel), NotificationManager.IMPORTANCE_HIGH,
-        ).apply { enableVibration(true) })
-        val nowTime = java.time.LocalTime.now()
-        val todayEpochDay = java.time.LocalDate.now().toEpochDay()
-        val nowMinuteOfDay = nowTime.hour * 60 + nowTime.minute
-        val doneAction = action(localized, task.id, TaskReminderReceiver.COMPLETE, R.string.notification_done)
-        val snooze15 = action(localized, task.id, TaskReminderReceiver.SNOOZE_15, R.string.snooze_15)
-        val snooze60 = action(localized, task.id, TaskReminderReceiver.SNOOZE_60, R.string.snooze_60)
-        fun buildTaskNotif(decorated: Boolean): android.app.Notification {
-            val b = Notification.Builder(localized, CHANNEL)
-            if (decorated) {
-                NotificationHelper.taskAlert(localized, b, task, todayEpochDay, nowMinuteOfDay, doneAction, snooze15, snooze60)
-            } else {
-                b.setSmallIcon(R.drawable.ic_sahl_notif)
-                    .setColor(NotificationHelper.GOLD)
-                    .setContentTitle(task.title)
-                    .setContentText(localized.getString(R.string.reminder_channel))
-                    .addAction(doneAction)
-                    .addAction(snooze15)
-                    .addAction(snooze60)
+    private fun post(context: Context, manager: NotificationManager, task: Task): Boolean {
+        return try {
+            val localized = SahlUi.localize(context)
+            val todayEpochDay = java.time.LocalDate.now().toEpochDay()
+            if (CarConnectionDetector.shouldUseCarNotification(context)) {
+                NotificationHelper.ensureCarChannel(localized, manager)
+                val subtitle = NotificationHelper.buildTaskSubtitle(localized, task, todayEpochDay, localized.getString(R.string.reminder_channel))
+                val uri = taskUri(task.id)
+                val markRead = NotificationHelper.carMarkReadIntent(context, reminderRequestCode(task.id, 6), uri, task.id, 0)
+                val reply = NotificationHelper.carReplyIntent(context, reminderRequestCode(task.id, 7), uri, "task", task.id, 0)
+                val carNotif = NotificationHelper.buildCarReminderNotification(
+                    localized, task.title, subtitle, markRead, reply, detail(context, task.id),
+                )
+                manager.notify(task.id, 0, carNotif)
+                return true
             }
-            return b.setContentIntent(detail(context, task.id))
-                .setAutoCancel(true)
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .build()
+            manager.createNotificationChannel(NotificationChannel(
+                CHANNEL, localized.getString(R.string.reminder_channel), NotificationManager.IMPORTANCE_HIGH,
+            ).apply { enableVibration(true) })
+            val nowTime = java.time.LocalTime.now()
+            val nowMinuteOfDay = nowTime.hour * 60 + nowTime.minute
+            val doneAction = action(localized, task.id, TaskReminderReceiver.COMPLETE, R.string.notification_done)
+            val snooze15 = action(localized, task.id, TaskReminderReceiver.SNOOZE_15, R.string.snooze_15)
+            val snooze60 = action(localized, task.id, TaskReminderReceiver.SNOOZE_60, R.string.snooze_60)
+            fun buildTaskNotif(decorated: Boolean): android.app.Notification {
+                val b = Notification.Builder(localized, CHANNEL)
+                if (decorated) {
+                    NotificationHelper.taskAlert(localized, b, task, todayEpochDay, nowMinuteOfDay, doneAction, snooze15, snooze60)
+                } else {
+                    b.setSmallIcon(R.drawable.ic_sahl_notif)
+                        .setColor(NotificationHelper.GOLD)
+                        .setContentTitle(task.title)
+                        .setContentText(localized.getString(R.string.reminder_channel))
+                        .addAction(doneAction)
+                        .addAction(snooze15)
+                        .addAction(snooze60)
+                }
+                return b.setContentIntent(detail(context, task.id))
+                    .setAutoCancel(true)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .build()
+            }
+            val posted = runCatching { manager.notify(task.id, 0, buildTaskNotif(true)) }
+            if (posted.isFailure) {
+                val ex = posted.exceptionOrNull()
+                if (ex is SecurityException) throw ex
+                manager.notify(task.id, 0, buildTaskNotif(false))
+            }
+            true
+        } catch (_: SecurityException) {
+            false
         }
-        val posted = runCatching { manager.notify(task.id, 0, buildTaskNotif(true)) }
-        if (posted.isFailure) {
-            val ex = posted.exceptionOrNull()
-            if (ex is SecurityException) throw ex
-            manager.notify(task.id, 0, buildTaskNotif(false))
-        }
-        true
-    } catch (_: SecurityException) {
-        false
     }
 
     internal fun action(context: Context, id: String, action: String, label: Int): Notification.Action =

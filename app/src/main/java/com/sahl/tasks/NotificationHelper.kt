@@ -6,6 +6,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Person
+import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
@@ -26,6 +28,11 @@ internal object NotificationHelper {
     const val PERMISSION_REQUEST = 212
     const val PINNED_CHANNEL = "sahl_pinned_tasks"
     const val BRIEFING_CHANNEL = "sahl_daily_briefing"
+    const val CAR_CHANNEL = "sahl_car_reminders"
+    const val CAR_REPLY_KEY = "sahl_car_reply"
+    const val CAR_TEST_TAG = "sahl_car_test"
+    const val CAR_TEST_NOTIFICATION_ID = 7
+    const val EXTRA_SHOWS_USER_INTERFACE = "android.support.action.showsUserInterface"
     private const val PIN_PREFIX = "pinned:"
     private const val PRESENTATION = "sahl_pin_presentation"
 
@@ -151,7 +158,7 @@ internal object NotificationHelper {
         return builder
     }
 
-    private fun buildTaskSubtitle(context: Context, task: Task, todayEpochDay: Long, fallback: String): String {
+    internal fun buildTaskSubtitle(context: Context, task: Task, todayEpochDay: Long, fallback: String): String {
         val dueDay = task.dueDateEpochDay
         val dateStr = dueDay?.let { Fmt.date(context, it) }
         val timeStr = task.dueTimeMin?.let { Fmt.time(context, it) }
@@ -162,6 +169,147 @@ internal object NotificationHelper {
             task.prayerAnchor.isNotEmpty() -> context.getString(R.string.prayer_anchor)
             dueDay != null && dueDay < todayEpochDay -> context.getString(R.string.overdue)
             else -> fallback
+        }
+    }
+
+    fun ensureCarChannel(context: Context, manager: NotificationManager) {
+        val localized = SahlUi.localize(context)
+        manager.createNotificationChannel(NotificationChannel(
+            CAR_CHANNEL, localized.getString(R.string.car_notif_channel), NotificationManager.IMPORTANCE_HIGH,
+        ).apply { enableVibration(true) })
+    }
+
+    fun carMarkReadIntent(context: Context, requestCode: Int, dataUri: android.net.Uri?, tag: String, notifId: Int): PendingIntent =
+        PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            Intent(context, TaskReminderReceiver::class.java).apply {
+                action = TaskReminderReceiver.CAR_MARK_AS_READ
+                data = dataUri
+                putExtra(TaskReminderReceiver.EXTRA_CAR_NOTIF_TAG, tag)
+                putExtra(TaskReminderReceiver.EXTRA_CAR_NOTIF_ID, notifId)
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+    fun carReplyIntent(
+        context: Context,
+        requestCode: Int,
+        dataUri: android.net.Uri?,
+        itemType: String,
+        tag: String,
+        notifId: Int,
+        epochDay: Long? = null,
+    ): PendingIntent {
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            Intent(context, TaskReminderReceiver::class.java).apply {
+                action = TaskReminderReceiver.CAR_REPLY
+                data = dataUri
+                putExtra(TaskReminderReceiver.EXTRA_CAR_ITEM_TYPE, itemType)
+                putExtra(TaskReminderReceiver.EXTRA_CAR_NOTIF_TAG, tag)
+                putExtra(TaskReminderReceiver.EXTRA_CAR_NOTIF_ID, notifId)
+                if (epochDay != null) putExtra(TaskReminderReceiver.EXTRA_EPOCH_DAY, epochDay)
+            },
+            flags,
+        )
+    }
+
+    fun buildCarReminderNotification(
+        context: Context,
+        title: String,
+        body: String,
+        markReadIntent: PendingIntent,
+        replyIntent: PendingIntent,
+        contentIntent: PendingIntent? = null,
+        whenMs: Long = System.currentTimeMillis(),
+    ): Notification {
+        val localized = SahlUi.localize(context)
+        val senderName = localized.getString(R.string.car_notif_sender)
+        val messageText = if (body.isNotBlank()) "$title — $body" else title
+        val builder = Notification.Builder(localized, CAR_CHANNEL)
+            .setSmallIcon(R.drawable.ic_sahl_notif)
+            .setColor(GOLD)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setWhen(whenMs)
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+        if (contentIntent != null) builder.setContentIntent(contentIntent)
+
+        val style = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val sender = Person.Builder().setName(senderName).build()
+            Notification.MessagingStyle(sender)
+                .setConversationTitle(title)
+                .addMessage(messageText, whenMs, sender)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.MessagingStyle(senderName)
+                .setConversationTitle(title)
+                .addMessage(messageText, whenMs, senderName)
+        }
+        builder.setStyle(style)
+
+        val noUiExtras = Bundle().apply { putBoolean(EXTRA_SHOWS_USER_INTERFACE, false) }
+        val markReadAction = Notification.Action.Builder(
+            null,
+            localized.getString(R.string.car_action_mark_read),
+            markReadIntent,
+        ).apply {
+            addExtras(noUiExtras)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                setSemanticAction(Notification.Action.SEMANTIC_ACTION_MARK_AS_READ)
+            }
+        }.build()
+
+        val remoteInput = RemoteInput.Builder(CAR_REPLY_KEY)
+            .setLabel(localized.getString(R.string.car_action_reply_hint))
+            .build()
+        val replyAction = Notification.Action.Builder(
+            null,
+            localized.getString(R.string.car_action_reply),
+            replyIntent,
+        ).addRemoteInput(remoteInput).apply {
+            addExtras(noUiExtras)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY)
+            }
+        }.build()
+
+        return builder
+            .addAction(markReadAction)
+            .addAction(replyAction)
+            .build()
+    }
+
+    fun postTestCarAlert(context: Context): Boolean {
+        if (!CarConnectionDetector.shouldUseCarNotification(context, isTest = true)) return false
+        if (!TaskScheduler.canNotify(context)) return false
+        val localized = SahlUi.localize(context)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        ensureCarChannel(localized, manager)
+        val now = java.time.LocalTime.now()
+        val nowTime = Fmt.time(localized, now.hour * 60 + now.minute)
+        val title = localized.getString(R.string.car_test_title)
+        val body = localized.getString(R.string.car_test_body, nowTime)
+        val markRead = carMarkReadIntent(context, CAR_TEST_NOTIFICATION_ID * 10 + 1, null, CAR_TEST_TAG, CAR_TEST_NOTIFICATION_ID)
+        val reply = carReplyIntent(context, CAR_TEST_NOTIFICATION_ID * 10 + 2, null, "test", CAR_TEST_TAG, CAR_TEST_NOTIFICATION_ID)
+        val openApp = PendingIntent.getActivity(
+            context, CAR_TEST_NOTIFICATION_ID,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = buildCarReminderNotification(localized, title, body, markRead, reply, openApp)
+        return try {
+            manager.notify(CAR_TEST_TAG, CAR_TEST_NOTIFICATION_ID, notification)
+            true
+        } catch (_: SecurityException) {
+            false
         }
     }
 
