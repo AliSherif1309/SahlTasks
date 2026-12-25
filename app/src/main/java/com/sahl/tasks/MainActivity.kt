@@ -93,6 +93,7 @@ class MainActivity : SahlActivity() {
     private var allTasks: List<Task> = emptyList()
     private var visibleTasks: List<Task> = emptyList()
     private var progressMap: Map<String, Pair<Int, Int>> = emptyMap()
+    private var prayerState: SahlPrayerStateClient.PrayerState = SahlPrayerStateClient.fallbackState()
 
     // UI references
     private lateinit var titleView: TextView
@@ -104,6 +105,7 @@ class MainActivity : SahlActivity() {
     private lateinit var listView: ListView
     private lateinit var emptyBox: LinearLayout
     private lateinit var emptySub: TextView
+    private lateinit var emptyWhisper: TextView
     private lateinit var matrixView: TaskMatrixView
     private lateinit var calendarView: TaskCalendarView
     private lateinit var batchBar: LinearLayout
@@ -240,6 +242,20 @@ class MainActivity : SahlActivity() {
             gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
         }
         emptyBox.addView(emptySub, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, top = dp(4)))
+        emptyWhisper = SahlUi.label(
+            this,
+            "",
+            p,
+            13.5f,
+            color = if (p.dark) 0xFFE5BC54.toInt() else SahlUi.EMERALD
+        ).apply {
+            tag = "empty_daily_whisper"
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            alpha = 0.88f
+            visibility = View.GONE
+        }
+        emptyBox.addView(emptyWhisper, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, top = dp(18)))
         listWrap.addView(emptyBox, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         // ---- Undo / status banner ----
@@ -433,7 +449,7 @@ class MainActivity : SahlActivity() {
     }
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == SahlUi.PREF_OVERDUE_SORT_ORDER) renderList()
+        if (key == SahlUi.PREF_OVERDUE_SORT_ORDER || key == SahlPrayerStateClient.PREF_GENTLE_REMEMBRANCE) renderList()
     }
 
     private val cloudDataListener: () -> Unit = {
@@ -475,8 +491,17 @@ class MainActivity : SahlActivity() {
         updates.check(false)
         syncBtn.visibility = if (sync.isConnected || cloudSync.isSignedIn) View.VISIBLE else View.GONE
         reload()
+        refreshPrayerState()
         TaskScheduler.requestRefresh(this)
         if (sync.isConnected) triggerSync(manual = false)
+    }
+
+    private fun refreshPrayerState() {
+        repo.io({ SahlPrayerStateClient.query(applicationContext) }, { state ->
+            if (isFinishing || isDestroyed) return@io
+            prayerState = state
+            renderList()
+        })
     }
 
     override fun onSaveInstanceState(out: Bundle) {
@@ -631,6 +656,17 @@ class MainActivity : SahlActivity() {
             currentView == SmartView.TRASH -> getString(R.string.empty_trash_sub)
             currentView == SmartView.COMPLETED -> getString(R.string.empty_completed_sub)
             else -> getString(R.string.empty_view_sub)
+        }
+        val showWhisper = !matrixOpen && !calendarOpen && visibleTasks.isEmpty() &&
+            searchQuery.isBlank() &&
+            (currentView == SmartView.TODAY || currentView == SmartView.INBOX) &&
+            SahlPrayerStateClient.isGentleRemembranceActive(this, prayerState)
+        if (showWhisper) {
+            emptyWhisper.text = getString(SahlPrayerStateClient.whisperRes(SahlPrayerStateClient.selectWhisper(prayerState)))
+            emptyWhisper.visibility = View.VISIBLE
+            SahlUi.applyFont(emptyWhisper)
+        } else {
+            emptyWhisper.visibility = View.GONE
         }
         SahlUi.applyFont(titleView)
         updateBackState()

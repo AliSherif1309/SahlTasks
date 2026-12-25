@@ -26,6 +26,13 @@ object TaskSchedulePicker {
         "AFTER_COMPLETE" to R.string.repeat_after_complete,
     )
     private val prayerNames = listOf(R.string.prayer_fajr, R.string.prayer_dhuhr, R.string.prayer_asr, R.string.prayer_maghrib, R.string.prayer_isha)
+    private val afterPrayerNames = listOf(
+        R.string.prayer_after_fajr,
+        R.string.prayer_after_dhuhr,
+        R.string.prayer_after_asr,
+        R.string.prayer_after_maghrib,
+        R.string.prayer_after_isha,
+    )
 
     fun addChips(activity: Activity, row: LinearLayout, task: Task, showReminder: Boolean = true, change: (Task) -> Unit) {
         val p = SahlUi.palette(activity)
@@ -51,9 +58,9 @@ object TaskSchedulePicker {
         val kind = task.recurrenceRule.substringBefore(':')
         chip(activity.getString(if (kind.isEmpty()) R.string.recurrence else kinds[kind] ?: R.string.recurrence),
             R.drawable.ic_sync, kind.isNotEmpty()) { recurrence(activity, task, change) }
-        val prayerIndex = AdhanUnionBridge.prayers.indexOf(task.prayerAnchor.substringBefore(':'))
+        val prayerIndex = AdhanUnionBridge.prayers.indexOf(task.prayerAnchor.substringBefore(':').uppercase())
         val prayerLabel = if (prayerIndex < 0) activity.getString(R.string.prayer_anchor)
-            else activity.getString(prayerNames[prayerIndex])
+            else activity.getString(afterPrayerNames[prayerIndex])
         chip(prayerLabel, R.drawable.ic_moon, prayerIndex >= 0) { prayer(activity, task, change) }
     }
 
@@ -172,32 +179,81 @@ object TaskSchedulePicker {
     }.getOrNull()
 
     private fun prayer(a: Activity, task: Task, change: (Task) -> Unit) {
-        TaskRepo.get(a).io({ AdhanUnionBridge.query(a.applicationContext).isNotEmpty() }, { ready ->
+        TaskRepo.get(a).io({ AdhanUnionBridge.query(a.applicationContext) }, { entries ->
             if (a.isFinishing || a.isDestroyed) return@io
+            val ready = entries.isNotEmpty()
+            val day = task.dueDateEpochDay ?: Fmt.today()
+            val zone = java.time.ZoneId.systemDefault()
             val clear = SahlUi.Option(a.getString(R.string.none), R.drawable.ic_close, task.prayerAnchor.isEmpty()) {
                 change(task.copy(prayerAnchor = ""))
             }
-            if (!ready && task.prayerAnchor.isEmpty()) {
-                SahlUi.dialog(a, a.getString(R.string.prayer_anchor), a.getString(R.string.prayer_unavailable))
-                return@io
-            }
-            val choices = if (ready) AdhanUnionBridge.prayers.mapIndexed { idx, key ->
-                SahlUi.Option(a.getString(prayerNames[idx]), R.drawable.ic_moon, task.prayerAnchor.startsWith("$key:")) {
-                    prayerOffset(a, task, key, change)
+            val quickChoices = AdhanUnionBridge.prayers.mapIndexed { idx, key ->
+                val anchor = "$key:+${SahlPrayerStateClient.DEFAULT_AFTER_PRAYER_OFFSET_MIN}"
+                val resolvedMin = SahlPrayerStateClient.resolveAnchorTimeMinutes(anchor, day, entries, zone)
+                val baseLabel = a.getString(afterPrayerNames[idx])
+                val label = if (resolvedMin != null) {
+                    a.getString(R.string.prayer_after_with_time, baseLabel, Fmt.time(a, resolvedMin))
+                } else {
+                    baseLabel
                 }
-            } else emptyList()
-            SahlUi.optionsSheet(a, a.getString(R.string.prayer_anchor), listOf(clear) + choices)
+                val isSelected = task.prayerAnchor.substringBefore(':').equals(key, ignoreCase = true)
+                SahlUi.Option(label, R.drawable.ic_moon, isSelected) {
+                    change(task.copy(
+                        prayerAnchor = anchor,
+                        dueDateEpochDay = task.dueDateEpochDay ?: Fmt.today(),
+                        dueTimeMin = resolvedMin ?: task.dueTimeMin,
+                        reminderOffsetMin = if (task.reminderChoices().isEmpty()) 0 else task.reminderOffsetMin,
+                    ))
+                }
+            }
+            val customOption = if (ready) {
+                listOf(SahlUi.Option(a.getString(R.string.prayer_custom_offsets), R.drawable.ic_time, false) {
+                    customPrayer(a, task, entries, day, zone, change)
+                })
+            } else {
+                emptyList()
+            }
+            SahlUi.optionsSheet(a, a.getString(R.string.prayer_anchor), listOf(clear) + quickChoices + customOption)
         })
     }
 
-    private fun prayerOffset(a: Activity, task: Task, key: String, change: (Task) -> Unit) {
+    private fun customPrayer(
+        a: Activity,
+        task: Task,
+        entries: List<AdhanUnionBridge.Prayer>,
+        day: Long,
+        zone: java.time.ZoneId,
+        change: (Task) -> Unit,
+    ) {
+        val choices = AdhanUnionBridge.prayers.mapIndexed { idx, key ->
+            SahlUi.Option(a.getString(prayerNames[idx]), R.drawable.ic_moon, task.prayerAnchor.startsWith("$key:", ignoreCase = true)) {
+                prayerOffset(a, task, key, entries, day, zone, change)
+            }
+        }
+        SahlUi.optionsSheet(a, a.getString(R.string.prayer_anchor), choices)
+    }
+
+    private fun prayerOffset(
+        a: Activity,
+        task: Task,
+        key: String,
+        entries: List<AdhanUnionBridge.Prayer>,
+        day: Long,
+        zone: java.time.ZoneId,
+        change: (Task) -> Unit,
+    ) {
         SahlUi.optionsSheet(a, a.getString(R.string.prayer_offset), listOf(0, 5, 10, 15, 30, 60).map { minutes ->
             val anchor = "$key:+$minutes"
             val label = if (minutes == 0) a.getString(R.string.prayer_at_time)
                 else a.getString(R.string.prayer_minutes_after, Fmt.number(a, minutes))
             SahlUi.Option(label, R.drawable.ic_time, task.prayerAnchor == anchor) {
-                change(task.copy(prayerAnchor = anchor, dueDateEpochDay = task.dueDateEpochDay ?: Fmt.today(),
-                    reminderOffsetMin = if (task.reminderChoices().isEmpty()) 0 else task.reminderOffsetMin))
+                val resolvedMin = SahlPrayerStateClient.resolveAnchorTimeMinutes(anchor, day, entries, zone)
+                change(task.copy(
+                    prayerAnchor = anchor,
+                    dueDateEpochDay = task.dueDateEpochDay ?: Fmt.today(),
+                    dueTimeMin = resolvedMin ?: task.dueTimeMin,
+                    reminderOffsetMin = if (task.reminderChoices().isEmpty()) 0 else task.reminderOffsetMin,
+                ))
             }
         })
     }
