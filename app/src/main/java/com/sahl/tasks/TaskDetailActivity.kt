@@ -47,6 +47,7 @@ class TaskDetailActivity : SahlActivity() {
     private var taskId: String = ""
     private var task: Task? = null
     private var lists: List<TaskList> = emptyList()
+    private var allSuggestedTags: List<String> = emptyList()
     private var items: MutableList<ChecklistItem> = mutableListOf()
     private var dirty = false
     private var restoringState: Bundle? = null
@@ -55,10 +56,13 @@ class TaskDetailActivity : SahlActivity() {
     private lateinit var titleField: EditText
     private lateinit var notesField: EditText
     private lateinit var tagsField: EditText
+    private lateinit var tagSuggestionsRow: LinearLayout
+    private lateinit var quickActionsRow: LinearLayout
     private lateinit var metaChipsRow: LinearLayout
     private lateinit var reminderCard: LinearLayout
     private lateinit var priorityRow: LinearLayout
     private lateinit var progressCount: TextView
+    private lateinit var checklistMoreBtn: ImageView
     private lateinit var progressBar: SahlUi.ProgressBarView
     private lateinit var checklistContainer: LinearLayout
     private lateinit var addItemField: EditText
@@ -134,26 +138,30 @@ class TaskDetailActivity : SahlActivity() {
             addTextChangedListener(dirtyWatcher)
         }
         metaCard.addView(tagsField, SahlUi.lp())
+        tagSuggestionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        metaCard.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tagSuggestionsRow)
+        }, SahlUi.lp(top = dp(8)))
         body.addView(metaCard, SahlUi.lp(bottom = dp(12)))
+
+        // Compact quick-actions strip (Focus, Pin, Duplicate, Share, Template)
+        val actionsCard = SahlUi.card(this, p, padDp = 10)
+        quickActionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        actionsCard.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(quickActionsRow)
+        }, SahlUi.lp())
+        body.addView(actionsCard, SahlUi.lp(bottom = dp(12)))
 
         reminderCard = SahlUi.card(this, p)
         body.addView(reminderCard, SahlUi.lp(bottom = dp(12)))
-
-        val focusCard = SahlUi.card(this, p, padDp = 4)
-        focusCard.addView(SahlUi.sheetRow(this, p, getString(R.string.start_focus), R.drawable.ic_focus_timer,
-            iconTint = p.green) {
-            val id = task?.id ?: return@sheetRow
-            flushTask {
-                if (!isFinishing && !isDestroyed) startActivity(Intent(this, FocusActivity::class.java)
-                    .putExtra(FocusActivity.EXTRA_TASK_ID, id))
-            }
-        })
-        body.addView(focusCard, SahlUi.lp(bottom = dp(12)))
-
-        val templateCard = SahlUi.card(this, p, padDp = 4)
-        templateCard.addView(SahlUi.sheetRow(this, p, getString(R.string.save_as_template), R.drawable.ic_template,
-            iconTint = p.gold) { saveAsTemplate() })
-        body.addView(templateCard, SahlUi.lp(bottom = dp(12)))
 
         // Unlimited Checklist card
         val checkCard = SahlUi.card(this, p)
@@ -161,7 +169,14 @@ class TaskDetailActivity : SahlActivity() {
         checkHeader.addView(SahlUi.icon(this, R.drawable.ic_done_all, p.green, 20), SahlUi.lp(dp(20), dp(20), end = dp(8)))
         checkHeader.addView(SahlUi.label(this, getString(R.string.checklist_section), p, 16f, bold = true), SahlUi.lp(0, WRAP_CONTENT, 1f))
         progressCount = SahlUi.label(this, "0 / 0", p, 13f, bold = true, color = p.green)
-        checkHeader.addView(progressCount, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT))
+        checkHeader.addView(progressCount, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(4)))
+        checklistMoreBtn = SahlUi.iconButton(this, R.drawable.ic_more, getString(R.string.more), p, p.muted) {
+            showChecklistMenu()
+        }.apply {
+            layoutParams = SahlUi.lp(dp(36), dp(36))
+            visibility = View.GONE
+        }
+        checkHeader.addView(checklistMoreBtn)
         checkCard.addView(checkHeader, SahlUi.lp(bottom = dp(8)))
 
         progressBar = SahlUi.ProgressBarView(this, p)
@@ -179,6 +194,16 @@ class TaskDetailActivity : SahlActivity() {
         addItemField = SahlUi.field(this, getString(R.string.checklist_add_hint), p).apply {
             imeOptions = EditorInfo.IME_ACTION_NEXT
             setText(savedInstanceState?.getString(K_NEW_ITEM, "") ?: "")
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val value = s?.toString().orEmpty()
+                    if ('\n' in value && value.trim().lines().count { it.isNotBlank() } >= 2) {
+                        addChecklistItem(keepFocus = true)
+                    }
+                }
+            })
             setOnEditorActionListener { _, actionId, event ->
                 val isEnter = actionId == EditorInfo.IME_ACTION_NEXT || actionId == EditorInfo.IME_ACTION_DONE ||
                     (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
@@ -248,13 +273,29 @@ class TaskDetailActivity : SahlActivity() {
 
     // ------------------------------------------------------------------ data
 
+    private data class DetailLoaded(
+        val task: Task?,
+        val lists: List<TaskList>,
+        val checklist: List<ChecklistItem>,
+        val suggestedTags: List<String>,
+    )
+
     private fun loadTask() {
         if (taskId.isBlank()) { finish(); return }
-        repo.io({ db -> Triple(db.task(taskId), db.lists(), db.checklist(taskId)) }, { (loaded, ls, cl) ->
+        repo.io({ db ->
+            DetailLoaded(
+                task = db.task(taskId),
+                lists = db.lists(),
+                checklist = db.checklist(taskId),
+                suggestedTags = TaskRules.allTags(db.tasks()).map { it.first }.take(12),
+            )
+        }, { loadedData ->
+            val loaded = loadedData.task
             if (loaded == null) { finish(); return@io }
             task = loaded
-            lists = ls
-            items = cl.toMutableList()
+            lists = loadedData.lists
+            items = loadedData.checklist.toMutableList()
+            allSuggestedTags = loadedData.suggestedTags
 
             val saved = restoringState
             restoringState = null
@@ -266,6 +307,8 @@ class TaskDetailActivity : SahlActivity() {
             renderHeader()
             renderMetaChips()
             renderPriorityPills()
+            renderTagSuggestions()
+            renderQuickActions()
             renderReminders()
             renderChecklist()
         })
@@ -325,6 +368,87 @@ class TaskDetailActivity : SahlActivity() {
         val t = task ?: return
         completeBtn.imageTintList = android.content.res.ColorStateList.valueOf(if (t.isCompleted) p.gold else p.green)
         completeBtn.contentDescription = getString(if (t.isCompleted) R.string.mark_active else R.string.mark_complete)
+        renderQuickActions()
+    }
+
+    private fun renderQuickActions() {
+        val current = task ?: return
+        quickActionsRow.removeAllViews()
+        fun addAction(label: String, iconRes: Int, selected: Boolean = false, tint: Int? = null, onClick: () -> Unit) {
+            quickActionsRow.addView(
+                SahlUi.chip(this, label, iconRes, p, selected = selected, tint = tint, onClick = onClick),
+                SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(8)),
+            )
+        }
+        addAction(getString(R.string.start_focus), R.drawable.ic_focus_timer, tint = p.green) {
+            val id = task?.id ?: return@addAction
+            flushTask {
+                if (!isFinishing && !isDestroyed) startActivity(
+                    Intent(this, FocusActivity::class.java).putExtra(FocusActivity.EXTRA_TASK_ID, id),
+                )
+            }
+        }
+        if (!current.isCompleted && current.trashedAt == 0L) {
+            addAction(
+                getString(if (current.isPinnedToTop) R.string.unpin_from_top else R.string.pin_to_top),
+                R.drawable.ic_pin,
+                selected = current.isPinnedToTop,
+                tint = p.gold,
+            ) {
+                val next = !current.isPinnedToTop
+                task = current.copy(isPinnedToTop = next)
+                repo.setPinnedToTop(current.id, next) { if (!isDestroyed) renderQuickActions() }
+            }
+        }
+        addAction(getString(R.string.duplicate_task), R.drawable.ic_list) {
+            val id = task?.id ?: return@addAction
+            flushTask {
+                repo.duplicateTask(id, getString(R.string.duplicate_suffix)) { created ->
+                    if (created != null && !isFinishing && !isDestroyed) {
+                        Toast.makeText(this, R.string.task_duplicated_msg, Toast.LENGTH_SHORT).show()
+                        startActivity(Intent(this, TaskDetailActivity::class.java).putExtra(EXTRA_TASK_ID, created.id))
+                        finish()
+                    }
+                }
+            }
+        }
+        addAction(getString(R.string.share_task), R.drawable.ic_send) { shareCurrentTask() }
+        addAction(getString(R.string.save_as_template), R.drawable.ic_template, tint = p.gold) { saveAsTemplate() }
+        SahlUi.applyFont(quickActionsRow)
+    }
+
+    private fun shareCurrentTask() {
+        flushTask {
+            val current = task ?: return@flushTask
+            val dueLbl = current.dueDateEpochDay?.let { day ->
+                Fmt.date(this, day) + (current.dueTimeMin?.let { " " + Fmt.time(this, it) } ?: "")
+            }
+            val text = TaskPowerFeatures.formatTaskForShare(current, items, dueLbl)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, current.title)
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            startActivity(Intent.createChooser(send, getString(R.string.share_task)))
+        }
+    }
+
+    private fun renderTagSuggestions() {
+        tagSuggestionsRow.removeAllViews()
+        if (allSuggestedTags.isEmpty()) return
+        val activeTags = Tags.split(tagsField.text?.toString().orEmpty()).map { it.lowercase() }.toSet()
+        allSuggestedTags.forEach { tag ->
+            val selected = tag.lowercase() in activeTags
+            tagSuggestionsRow.addView(SahlUi.chip(this, "#$tag", 0, p, selected = selected) {
+                val currentTags = Tags.split(tagsField.text?.toString().orEmpty()).toMutableList()
+                val existingIdx = currentTags.indexOfFirst { it.equals(tag, ignoreCase = true) }
+                if (existingIdx >= 0) currentTags.removeAt(existingIdx) else currentTags.add(tag)
+                tagsField.setText(currentTags.joinToString(", "))
+                dirty = true
+                renderTagSuggestions()
+            }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(6)))
+        }
+        SahlUi.applyFont(tagSuggestionsRow)
     }
 
     private fun renderMetaChips() {
@@ -563,6 +687,42 @@ class TaskDetailActivity : SahlActivity() {
         val done = items.count { it.isDone }
         progressCount.text = getString(R.string.checklist_progress_fmt, done, total)
         progressBar.fraction = if (total == 0) 0f else done.toFloat() / total.toFloat()
+        checklistMoreBtn.visibility = if (total > 0) View.VISIBLE else View.GONE
+    }
+
+    private fun showChecklistMenu() {
+        val allDone = items.isNotEmpty() && items.all { it.isDone }
+        val doneCount = items.count { it.isDone }
+        val opts = buildList {
+            add(SahlUi.Option(
+                getString(if (allDone) R.string.checklist_uncheck_all else R.string.checklist_check_all),
+                R.drawable.ic_done_all,
+                tint = p.green,
+            ) {
+                saveFocusedChecklistEdit()
+                val nextDone = !allDone
+                val stamp = repo.stamp()
+                val changed = items.mapIndexed { idx, item ->
+                    item.copy(isDone = nextDone, updatedAt = stamp).also { items[idx] = it }
+                }
+                repo.saveItems(changed)
+                renderChecklist()
+            })
+            if (doneCount > 0) {
+                add(SahlUi.Option(
+                    getString(R.string.checklist_clear_done, Fmt.number(this@TaskDetailActivity, doneCount)),
+                    R.drawable.ic_delete,
+                    tint = p.red,
+                ) {
+                    saveFocusedChecklistEdit()
+                    val toDelete = items.filter { it.isDone }
+                    items.removeAll { it.isDone }
+                    repo.deleteItems(toDelete)
+                    renderChecklist()
+                })
+            }
+        }
+        SahlUi.optionsSheet(this, getString(R.string.checklist_section), opts)
     }
 
     private fun renderChecklist() {
@@ -641,14 +801,22 @@ class TaskDetailActivity : SahlActivity() {
 
     private fun addChecklistItem(keepFocus: Boolean) {
         val t = task ?: return
-        val txt = addItemField.text?.toString()?.trim() ?: ""
-        if (txt.isEmpty()) return
+        val raw = addItemField.text?.toString() ?: ""
+        val lines = TaskPowerFeatures.splitPastedChecklist(raw)
+        if (lines.isEmpty()) return
         saveFocusedChecklistEdit()
-        val nextOrder = (items.maxOfOrNull { it.sortOrder } ?: -1L) + 1L
-        val item = ChecklistItem(Ids.uuid(), t.id, txt, isDone = false, sortOrder = nextOrder, updatedAt = repo.stamp())
-        items.add(item)
+        var nextOrder = (items.maxOfOrNull { it.sortOrder } ?: -1L) + 1L
+        val stamp = repo.stamp()
+        val created = lines.map { line ->
+            ChecklistItem(Ids.uuid(), t.id, line, isDone = false, sortOrder = nextOrder++, updatedAt = stamp)
+        }
+        items.addAll(created)
         addItemField.setText("")
-        repo.saveItem(item)
+        if (created.size == 1) repo.saveItem(created.first())
+        else {
+            repo.saveItems(created)
+            Toast.makeText(this, getString(R.string.checklist_pasted_items, Fmt.number(this, created.size)), Toast.LENGTH_SHORT).show()
+        }
         renderChecklist()
         if (keepFocus) addItemField.requestFocus()
     }
@@ -656,10 +824,21 @@ class TaskDetailActivity : SahlActivity() {
     private fun toggleChecklistItem(idx: Int) {
         if (idx !in items.indices) return
         saveFocusedChecklistEdit()
-        val updated = items[idx].copy(isDone = !items[idx].isDone, updatedAt = repo.stamp())
+        val nextDone = !items[idx].isDone
+        val updated = items[idx].copy(isDone = nextDone, updatedAt = repo.stamp())
         items[idx] = updated
+        SahlUi.haptic(checklistContainer, confirm = nextDone)
         repo.saveItem(updated)
         renderChecklist()
+        val current = task
+        if (nextDone && current != null && !current.isCompleted && items.size >= 2 && items.all { it.isDone }) {
+            SahlUi.confirm(
+                this,
+                getString(R.string.checklist_all_done_title),
+                getString(R.string.checklist_all_done_msg),
+                getString(R.string.mark_complete),
+            ) { toggleComplete() }
+        }
     }
 
     private fun saveFocusedChecklistEdit() {

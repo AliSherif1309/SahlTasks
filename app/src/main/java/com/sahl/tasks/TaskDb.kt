@@ -797,6 +797,75 @@ class TaskRepo private constructor(val app: Context) {
         write({ db -> db.upsert(i.copy(deletedAt = s, updatedAt = s)) }, done)
     }
 
+    fun restoreDueDates(previous: Map<String, Long?>, done: () -> Unit = {}) = write({ db ->
+        val s = stamp()
+        db.transaction {
+            previous.forEach { (id, day) ->
+                db.task(id)?.takeIf { it.trashedAt == 0L }?.let { task ->
+                    db.upsert(task.copy(dueDateEpochDay = day, updatedAt = s))
+                }
+            }
+        }
+    }, done)
+
+    fun duplicateTask(sourceId: String, copySuffix: String, done: (Task?) -> Unit) {
+        val s = stamp()
+        io({ db ->
+            val src = db.task(sourceId) ?: return@io null
+            val newId = Ids.uuid()
+            val maxOrder = db.tasks().maxOfOrNull { it.sortOrder } ?: 0L
+            val copy = src.copy(
+                id = newId,
+                title = "${src.title} ($copySuffix)",
+                isCompleted = false,
+                completedAt = 0L,
+                isPinnedNotification = false,
+                isPinnedToTop = false,
+                trashedAt = 0L,
+                deletedAt = 0L,
+                focusMinutes = 0,
+                sortOrder = maxOrder + 1L,
+                createdAt = s,
+                updatedAt = s,
+            )
+            val srcItems = db.checklist(sourceId)
+            db.transaction {
+                db.upsert(copy)
+                srcItems.forEachIndexed { idx, item ->
+                    db.upsert(ChecklistItem(Ids.uuid(), newId, item.text, isDone = false, sortOrder = idx.toLong(), updatedAt = s))
+                }
+            }
+            refreshSurfaces(db)
+            copy
+        }, { created ->
+            if (created != null) {
+                FolderSyncManager.get(app).scheduleExport()
+                CloudSyncManager.get(app).onLocalWrite()
+            }
+            done(created)
+        })
+    }
+
+    fun saveItems(items: List<ChecklistItem>, done: () -> Unit = {}) {
+        if (items.isEmpty()) return done()
+        val s = stamp()
+        write({ db ->
+            db.transaction {
+                items.forEach { db.upsert(it.copy(updatedAt = s)) }
+            }
+        }, done)
+    }
+
+    fun deleteItems(items: List<ChecklistItem>, done: () -> Unit = {}) {
+        if (items.isEmpty()) return done()
+        val s = stamp()
+        write({ db ->
+            db.transaction {
+                items.forEach { db.upsert(it.copy(deletedAt = s, updatedAt = s)) }
+            }
+        }, done)
+    }
+
     /** Rewrites sort orders after an up/down move; only changed rows get a new stamp. */
     fun reorder(items: List<ChecklistItem>, done: () -> Unit = {}) {
         val s = stamp()

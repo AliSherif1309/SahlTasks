@@ -512,4 +512,14 @@ object SahlUi {
     fun FrameLayout.addCentered(v: View) = addView(v, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
 
     fun removeFromParent(v: View) { (v.parent as? ViewGroup)?.removeView(v) }
+
+    /** Tactile haptic feedback honoring the user's system settings. */
+    fun haptic(v: View, confirm: Boolean = false) {
+        val code = if (confirm && Build.VERSION.SDK_INT >= 30) {
+            android.view.HapticFeedbackConstants.CONFIRM
+        } else {
+            android.view.HapticFeedbackConstants.CLOCK_TICK
+        }
+        runCatching { v.performHapticFeedback(code) }
+    }
 }

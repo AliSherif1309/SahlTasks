@@ -15,7 +15,9 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -29,12 +31,15 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DecimalStyle
 import java.time.format.FormatStyle
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Main task list screen: slide-in navigation drawer (smart views + custom lists), live search,
@@ -44,6 +49,8 @@ import java.util.Locale
 class MainActivity : SahlActivity() {
     companion object {
         const val ACTION_OPEN_TODAY = "com.sahl.tasks.OPEN_TODAY"
+        const val ACTION_OPEN_HABITS = "com.sahl.tasks.OPEN_HABITS"
+        const val ACTION_OPEN_FOCUS = "com.sahl.tasks.OPEN_FOCUS"
         const val EXTRA_QUICK_ADD = "com.sahl.tasks.extra.QUICK_ADD"
         private const val K_QUICK_TIME = "quick_time"
         private const val K_QUICK_REMINDER = "quick_reminder"
@@ -94,12 +101,22 @@ class MainActivity : SahlActivity() {
     private var visibleTasks: List<Task> = emptyList()
     private var progressMap: Map<String, Pair<Int, Int>> = emptyMap()
     private var prayerState: SahlPrayerStateClient.PrayerState = SahlPrayerStateClient.fallbackState()
+    private var prayerEntries: List<AdhanUnionBridge.Prayer> = emptyList()
+    private var todayFocusMinutes = 0
+    private var todayHabitsDone = 0
+    private var todayHabitsScheduled = 0
+    private val expandedChecklistTaskIds = linkedSetOf<String>()
+    private val checklistCache = mutableMapOf<String, List<ChecklistItem>>()
 
     // UI references
     private lateinit var titleView: TextView
     private lateinit var countBadge: TextView
     private lateinit var syncBtn: ImageView
     private lateinit var emptyTrashBtn: ImageView
+    private lateinit var quickViewsScroll: HorizontalScrollView
+    private lateinit var quickViewsRow: LinearLayout
+    private lateinit var todayHeroCard: LinearLayout
+    private lateinit var overdueTriageBar: LinearLayout
     private lateinit var searchBar: LinearLayout
     private lateinit var searchInput: EditText
     private lateinit var listView: ListView
@@ -206,6 +223,37 @@ class MainActivity : SahlActivity() {
         searchBar.addView(SahlUi.iconButton(this, R.drawable.ic_close, getString(R.string.close), p, p.muted) { toggleSearch(false) },
             SahlUi.lp(dp(44), dp(44), start = dp(4)))
         mainCol.addView(searchBar, SahlUi.lp())
+
+        // ---- 1-tap quick views strip ----
+        quickViewsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(2), dp(14), dp(6))
+        }
+        quickViewsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            addView(quickViewsRow)
+        }
+        mainCol.addView(quickViewsScroll, SahlUi.lp())
+
+        // ---- Today momentum hero card (shown in Today view) ----
+        todayHeroCard = SahlUi.card(this, p, padDp = 12).apply {
+            visibility = View.GONE
+            tag = "today_momentum_hero"
+        }
+        mainCol.addView(todayHeroCard, SahlUi.lp(start = dp(14), end = dp(14), bottom = dp(6)))
+
+        // ---- Smart Overdue Triage bar ----
+        overdueTriageBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(10), dp(8))
+            background = SahlUi.shape(p.redSoft, dp(14), dp(1), p.red)
+            visibility = View.GONE
+            tag = "overdue_triage_bar"
+        }
+        mainCol.addView(overdueTriageBar, SahlUi.lp(start = dp(14), end = dp(14), bottom = dp(6)))
 
         // ---- Task list + empty state ----
         val listWrap = FrameLayout(this)
@@ -425,12 +473,38 @@ class MainActivity : SahlActivity() {
     }
 
     private fun handleLaunchIntent(intent: Intent?) {
-        if (intent?.action == ACTION_OPEN_TODAY) {
+        val action = intent?.action
+        if (action == ACTION_OPEN_TODAY) {
             intent.action = null
             if (habitsActive) switchTab(false)
             setDrawer(false)
             toggleSearch(false)
             selectView(SmartView.TODAY, null)
+            return
+        }
+        if (action == ACTION_OPEN_HABITS) {
+            intent.action = null
+            setDrawer(false)
+            toggleSearch(false)
+            if (!habitsActive) switchTab(true)
+            return
+        }
+        if (action == ACTION_OPEN_FOCUS) {
+            intent.action = null
+            startActivity(Intent(this, FocusActivity::class.java))
+            return
+        }
+        if (action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+            intent.action = null
+            if (habitsActive) switchTab(false)
+            setDrawer(false)
+            toggleSearch(false)
+            val (parsedTitle, parsedNotes) = TaskPowerFeatures.parseSharedText(subject, sharedText)
+            if (parsedTitle.isNotBlank() || parsedNotes.isNotBlank()) {
+                window.decorView.post { showSharedTaskSheet(parsedTitle, parsedNotes) }
+            }
             return
         }
         if (intent?.getBooleanExtra(EXTRA_QUICK_ADD, false) != true) return
@@ -497,9 +571,12 @@ class MainActivity : SahlActivity() {
     }
 
     private fun refreshPrayerState() {
-        repo.io({ SahlPrayerStateClient.query(applicationContext) }, { state ->
+        repo.io({
+            SahlPrayerStateClient.query(applicationContext) to AdhanUnionBridge.query(applicationContext)
+        }, { (state, entries) ->
             if (isFinishing || isDestroyed) return@io
             prayerState = state
+            prayerEntries = entries
             renderList()
         })
     }
@@ -555,11 +632,43 @@ class MainActivity : SahlActivity() {
 
     // ------------------------------------------------------------------ data loading & sync
 
+    private data class LoadedSnapshot(
+        val lists: List<TaskList>,
+        val tasks: List<Task>,
+        val progress: Map<String, Pair<Int, Int>>,
+        val focusMin: Int,
+        val habitsDone: Int,
+        val habitsScheduled: Int,
+        val expandedChecklists: Map<String, List<ChecklistItem>>,
+    )
+
     private fun reload() {
-        repo.io({ db -> Triple(db.lists(), db.tasks(), db.progress()) }, { (lists, tasks, prog) ->
-            allLists = lists
-            allTasks = tasks
-            progressMap = prog
+        val expandedIds = expandedChecklistTaskIds.toSet()
+        repo.io({ db ->
+            val today = LocalDate.now()
+            val todayEpoch = today.toEpochDay()
+            val habits = db.habits().filter { !it.isArchived && it.deletedAt == 0L }
+            val logs = db.habitLogs().filter { it.deletedAt == 0L }
+            val summary = HabitEngine.globalDaySummary(habits, logs, today, today)
+            val expanded = expandedIds.associateWith { id -> db.checklist(id) }
+            LoadedSnapshot(
+                lists = db.lists(),
+                tasks = db.tasks(),
+                progress = db.progress(),
+                focusMin = db.focusMinutes(todayEpoch),
+                habitsDone = summary.completedCount,
+                habitsScheduled = summary.scheduledCount,
+                expandedChecklists = expanded,
+            )
+        }, { snap ->
+            allLists = snap.lists
+            allTasks = snap.tasks
+            progressMap = snap.progress
+            todayFocusMinutes = snap.focusMin
+            todayHabitsDone = snap.habitsDone
+            todayHabitsScheduled = snap.habitsScheduled
+            checklistCache.clear()
+            checklistCache.putAll(snap.expandedChecklists)
             if (currentView == SmartView.LIST && allLists.none { it.id == currentListId }) {
                 currentView = SmartView.INBOX; currentListId = null
             }
@@ -641,6 +750,9 @@ class MainActivity : SahlActivity() {
         visibleTasks = TaskRules.sort(filtered, sortMode, view, today, SahlUi.overdueSortOrderPref(this))
         val lostSelection = selectedTaskIds.retainAll(visibleTasks.mapTo(hashSetOf()) { it.id })
         if (lostSelection) renderHeader()
+        renderQuickViewsBar(today)
+        renderTodayHero(today)
+        renderOverdueTriage(today)
         renderBatchBar()
         matrixView.visibility = if (matrixOpen) View.VISIBLE else View.GONE
         calendarView.visibility = if (calendarOpen) View.VISIBLE else View.GONE
@@ -670,6 +782,165 @@ class MainActivity : SahlActivity() {
         }
         SahlUi.applyFont(titleView)
         updateBackState()
+    }
+
+    private fun renderQuickViewsBar(today: Long) {
+        val hide = searchOpen || selectedTaskIds.isNotEmpty()
+        quickViewsScroll.visibility = if (hide) View.GONE else View.VISIBLE
+        if (hide) return
+        quickViewsRow.removeAllViews()
+        fun count(v: SmartView) = allTasks.count { TaskRules.isVisibleIn(it, v, null, today) }
+        fun addPill(label: String, iconRes: Int, selected: Boolean, tint: Int? = null, onClick: () -> Unit) {
+            quickViewsRow.addView(
+                SahlUi.chip(this, label, iconRes, p, selected = selected, tint = tint, onClick = onClick),
+                SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(6)),
+            )
+        }
+        val todayCount = count(SmartView.TODAY)
+        val inboxCount = count(SmartView.INBOX)
+        val overdueCount = count(SmartView.OVERDUE)
+        val next7Count = count(SmartView.NEXT7)
+        fun withCount(res: Int, n: Int): String =
+            if (n > 0) "${getString(res)} · ${Fmt.number(this, n)}" else getString(res)
+
+        addPill(withCount(R.string.view_today, todayCount), R.drawable.ic_today,
+            !matrixOpen && !calendarOpen && currentView == SmartView.TODAY,
+            if (!matrixOpen && !calendarOpen && currentView == SmartView.TODAY) p.green else p.gold) {
+            selectView(SmartView.TODAY, null)
+        }
+        addPill(withCount(R.string.view_inbox, inboxCount), R.drawable.ic_inbox,
+            !matrixOpen && !calendarOpen && currentView == SmartView.INBOX) {
+            selectView(SmartView.INBOX, null)
+        }
+        if (overdueCount > 0 || currentView == SmartView.OVERDUE) {
+            addPill(withCount(R.string.view_overdue, overdueCount), R.drawable.ic_warning,
+                !matrixOpen && !calendarOpen && currentView == SmartView.OVERDUE, p.red) {
+                selectView(SmartView.OVERDUE, null)
+            }
+        }
+        addPill(withCount(R.string.view_next7, next7Count), R.drawable.ic_week,
+            !matrixOpen && !calendarOpen && currentView == SmartView.NEXT7) {
+            selectView(SmartView.NEXT7, null)
+        }
+        addPill(getString(R.string.cal_title), R.drawable.ic_calendar, calendarOpen) {
+            selectedTaskIds.clear(); matrixOpen = false; calendarOpen = true; renderHeader(); renderList()
+        }
+        addPill(getString(R.string.matrix_title), R.drawable.ic_matrix, matrixOpen) {
+            selectedTaskIds.clear(); calendarOpen = false; matrixOpen = true; renderHeader(); renderList()
+        }
+        addPill(getString(R.string.focus_title), R.drawable.ic_focus_timer, false) {
+            startActivity(Intent(this, FocusActivity::class.java))
+        }
+        addPill(getString(R.string.stats_title), R.drawable.ic_star, false, p.gold) {
+            startActivity(Intent(this, StatsActivity::class.java))
+        }
+        SahlUi.applyFont(quickViewsRow)
+    }
+
+    private fun renderTodayHero(today: Long) {
+        val show = !matrixOpen && !calendarOpen && !searchOpen && selectedTaskIds.isEmpty() && currentView == SmartView.TODAY
+        todayHeroCard.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) return
+        todayHeroCard.removeAllViews()
+
+        val zone = ZoneId.systemDefault()
+        val doneToday = allTasks.count { t ->
+            t.deletedAt == 0L && t.trashedAt == 0L && t.isCompleted && t.completedAt > 0L &&
+                Instant.ofEpochMilli(t.completedAt).atZone(zone).toLocalDate().toEpochDay() == today
+        }
+        val activeDueToday = allTasks.count { TaskRules.isVisibleIn(it, SmartView.TODAY, null, today) }
+        val total = doneToday + activeDueToday
+
+        val headerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val subtitle = if (total == 0) getString(R.string.today_all_clear)
+            else getString(R.string.today_momentum_fmt, Fmt.number(this, doneToday), Fmt.number(this, total))
+        headerRow.addView(SahlUi.label(this, getString(R.string.today_momentum_title), p, 14f, bold = true),
+            SahlUi.lp(0, WRAP_CONTENT, 1f))
+        headerRow.addView(SahlUi.label(this, subtitle, p, 13f, bold = true, color = if (activeDueToday == 0 && total > 0) p.gold else p.green))
+        todayHeroCard.addView(headerRow, SahlUi.lp(bottom = dp(6)))
+
+        if (total > 0) {
+            val bar = SahlUi.ProgressBarView(this, p).apply { fraction = doneToday.toFloat() / total.toFloat() }
+            todayHeroCard.addView(bar, SahlUi.lp(MATCH_PARENT, dp(6), bottom = dp(8)))
+        }
+
+        val pills = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        if (todayHabitsScheduled > 0) {
+            val allHabitsDone = todayHabitsDone >= todayHabitsScheduled
+            pills.addView(SahlUi.chip(
+                this,
+                getString(R.string.today_habits_pill, Fmt.number(this, todayHabitsDone), Fmt.number(this, todayHabitsScheduled)),
+                R.drawable.ic_habit_streak,
+                p,
+                selected = allHabitsDone,
+                tint = if (allHabitsDone) p.gold else p.green,
+            ) { switchTab(true) }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(6)))
+        }
+        pills.addView(SahlUi.chip(
+            this,
+            getString(R.string.today_focus_pill, Fmt.number(this, todayFocusMinutes)),
+            R.drawable.ic_focus_timer,
+            p,
+            selected = todayFocusMinutes > 0,
+        ) { startActivity(Intent(this, FocusActivity::class.java)) }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(6)))
+
+        nextPrayerLabel()?.let { prayerTxt ->
+            pills.addView(SahlUi.chip(this, prayerTxt, R.drawable.ic_moon, p, selected = false, tint = p.gold) {
+                SahlPrayerStateClient.launchCompanionApp(this, SahlPrayerStateClient.PKG_SAHL_ADHAN)
+            }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT))
+        }
+        todayHeroCard.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(pills)
+        }, SahlUi.lp())
+        SahlUi.applyFont(todayHeroCard)
+    }
+
+    private fun nextPrayerLabel(): String? {
+        val key = prayerState.nextPrayerName.uppercase(Locale.ROOT)
+        val nameRes = when (key) {
+            "FAJR" -> R.string.prayer_fajr
+            "DHUHR" -> R.string.prayer_dhuhr
+            "ASR" -> R.string.prayer_asr
+            "MAGHRIB" -> R.string.prayer_maghrib
+            "ISHA" -> R.string.prayer_isha
+            else -> return null
+        }
+        val minOfDay = if (prayerState.nextPrayerEpochMs > 0L) {
+            val z = Instant.ofEpochMilli(prayerState.nextPrayerEpochMs).atZone(ZoneId.systemDefault())
+            z.hour * 60 + z.minute
+        } else {
+            SahlPrayerStateClient.defaultPrayerMinutes[key] ?: return null
+        }
+        return getString(R.string.next_prayer_pill, getString(nameRes), Fmt.time(this, minOfDay))
+    }
+
+    private fun renderOverdueTriage(today: Long) {
+        val overdue = allTasks.filter { TaskRules.isVisibleIn(it, SmartView.OVERDUE, null, today) }
+        val show = !matrixOpen && !calendarOpen && !searchOpen && selectedTaskIds.isEmpty() &&
+            overdue.isNotEmpty() && (currentView == SmartView.TODAY || currentView == SmartView.OVERDUE)
+        overdueTriageBar.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) return
+        overdueTriageBar.removeAllViews()
+        overdueTriageBar.addView(SahlUi.icon(this, R.drawable.ic_warning, p.red, 18),
+            SahlUi.lp(dp(18), dp(18), end = dp(8)))
+        overdueTriageBar.addView(
+            SahlUi.label(this, getString(R.string.overdue_triage_count, Fmt.number(this, overdue.size)), p, 13.5f, bold = true, color = p.red),
+            SahlUi.lp(0, WRAP_CONTENT, 1f),
+        )
+        overdueTriageBar.addView(SahlUi.chip(this, getString(R.string.overdue_move_all_today), R.drawable.ic_today, p, selected = true, tint = p.green) {
+            val previousDates = overdue.associate { it.id to it.dueDateEpochDay }
+            val count = previousDates.size
+            SahlUi.haptic(overdueTriageBar, confirm = true)
+            repo.editTasks(previousDates.keys, TaskRepo.BatchEdit.Reschedule(today)) {
+                reload()
+                showBanner(
+                    getString(R.string.overdue_moved_today_msg, Fmt.number(this, count)),
+                    getString(R.string.undo),
+                ) { repo.restoreDueDates(previousDates) { reload() } }
+            }
+        })
+        SahlUi.applyFont(overdueTriageBar)
     }
 
     private fun setDrawer(open: Boolean) {
@@ -844,19 +1115,30 @@ class MainActivity : SahlActivity() {
         val text = quickInput.text?.toString()?.trim() ?: ""
         if (text.isEmpty()) return
         val now = repo.stamp()
-        val listId = quickListId ?: if (currentView == SmartView.LIST) currentListId else null
         val parsed = parsedQuickTitle(text, parseQuickTitle)
+        val matchedListId = parsed?.listName?.let { name ->
+            allLists.firstOrNull { it.name.equals(name, ignoreCase = true) }?.id
+        }
+        val listId = quickListId ?: matchedListId ?: if (currentView == SmartView.LIST) currentListId else null
         val due = parsed?.dueDate?.toEpochDay() ?: quickDueDay ?: if (currentView == SmartView.TODAY) Fmt.today() else null
         val priority = if (quickPriority > 0) quickPriority else (parsed?.priority ?: 0)
         val viewTag = if (currentView == SmartView.TAG) currentListId else null
         val tagsCsv = Tags.join(listOfNotNull(viewTag) + parsed?.tags.orEmpty())
+        val repeatRule = quickRepeat.ifEmpty { parsed?.recurrenceRule.orEmpty() }
+        val prayerAnchor = quickPrayer.ifEmpty { parsed?.prayerAnchor.orEmpty() }
+        val resolvedPrayerTime = if (prayerAnchor.isNotEmpty() && due != null) {
+            SahlPrayerStateClient.resolveAnchorTimeMinutes(prayerAnchor, due, prayerEntries)
+        } else null
+        val dueTime = (parsed?.dueTime?.toSecondOfDay()?.div(60) ?: quickTime ?: resolvedPrayerTime).takeIf { due != null }
+        val reminder = if (quickReminder >= 0) quickReminder else if (prayerAnchor.isNotEmpty()) 0 else -1
         val order = (allTasks.maxOfOrNull { it.sortOrder } ?: 0L) + 1L
         val task = Task(
             id = Ids.uuid(), listId = listId, title = parsed?.cleanTitle ?: text, dueDateEpochDay = due,
             priority = priority, sortOrder = order, tagsCsv = tagsCsv, createdAt = now, updatedAt = now,
-            dueTimeMin = (parsed?.dueTime?.toSecondOfDay()?.div(60) ?: quickTime).takeIf { due != null }, reminderOffsetMin = quickReminder,
-            recurrenceRule = quickRepeat, prayerAnchor = quickPrayer,
+            dueTimeMin = dueTime, reminderOffsetMin = reminder,
+            recurrenceRule = repeatRule, prayerAnchor = prayerAnchor,
         )
+        SahlUi.haptic(quickBar, confirm = true)
         quickInput.setText("")
         quickTime = null
         quickReminder = -1
@@ -877,7 +1159,7 @@ class MainActivity : SahlActivity() {
     private fun parsedQuickTitle(text: String, enabled: Boolean): QuickAddParser.Result? {
         if (!enabled || text.isBlank()) return null
         return QuickAddParser.parse(text, LocalDateTime.now()).takeIf {
-            (it.dueDate != null || it.tags.isNotEmpty() || it.priority != null) && it.cleanTitle.isNotBlank()
+            it.hasTokens() && it.cleanTitle.isNotBlank()
         }
     }
 
@@ -888,23 +1170,149 @@ class MainActivity : SahlActivity() {
         }
     }
 
+    private fun prayerAnchorLabel(anchor: String): String? {
+        val key = anchor.substringBefore(':').uppercase(Locale.ROOT)
+        val res = when (key) {
+            "FAJR" -> R.string.prayer_after_fajr
+            "DHUHR" -> R.string.prayer_after_dhuhr
+            "ASR" -> R.string.prayer_after_asr
+            "MAGHRIB" -> R.string.prayer_after_maghrib
+            "ISHA" -> R.string.prayer_after_isha
+            else -> return null
+        }
+        return getString(res)
+    }
+
+    private fun recurrenceShortLabel(rule: String): String? = when (rule.substringBefore(':')) {
+        "DAILY" -> getString(R.string.repeat_daily)
+        "WEEKLY" -> getString(R.string.repeat_weekly)
+        "MONTHLY" -> getString(R.string.repeat_monthly)
+        "YEARLY" -> getString(R.string.repeat_yearly)
+        "HIJRI_MONTHLY" -> getString(R.string.repeat_hijri_monthly)
+        "HIJRI_YEARLY" -> getString(R.string.repeat_hijri_yearly)
+        "AFTER_COMPLETE" -> getString(R.string.repeat_after_complete)
+        else -> null
+    }
+
     private fun renderParsedDate(target: LinearLayout, parsed: QuickAddParser.Result?, dismiss: () -> Unit) {
         target.removeAllViews()
-        val date = parsed?.dueDate ?: return
-        val dateLabel = Fmt.date(this, date.toEpochDay())
-        val time = parsed.dueTime?.toSecondOfDay()?.div(60)
-        val label = if (time == null) dateLabel else "$dateLabel  ${Fmt.time(this, time)}"
-        val chip = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = SahlUi.shape(p.greenSoft, dp(20))
+        if (parsed == null || !parsed.hasTokens()) return
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun pill(text: String, iconRes: Int, bg: Int = p.greenSoft, fg: Int = p.green) {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                background = SahlUi.shape(bg, dp(16))
+            }
+            if (iconRes != 0) box.addView(SahlUi.icon(this, iconRes, fg, 15), SahlUi.lp(dp(15), dp(15), end = dp(5)))
+            box.addView(SahlUi.label(this, text, p, 12.5f, bold = true, color = fg).apply { isSingleLine = true })
+            row.addView(box, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(6)))
         }
-        chip.addView(SahlUi.icon(this, R.drawable.ic_calendar, p.green, 18),
-            SahlUi.lp(dp(18), dp(18), start = dp(12), end = dp(8)))
-        chip.addView(SahlUi.label(this, label, p, 14f, bold = true, color = p.green),
-            SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT))
-        chip.addView(SahlUi.iconButton(this, R.drawable.ic_close, getString(R.string.keep_raw_title), p, p.green, dismiss))
-        target.addView(chip, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, bottom = dp(8)))
+        parsed.dueDate?.let { date ->
+            val dateLabel = Fmt.date(this, date.toEpochDay())
+            val time = parsed.dueTime?.toSecondOfDay()?.div(60)
+            pill(if (time == null) dateLabel else "$dateLabel ${Fmt.time(this, time)}", R.drawable.ic_calendar)
+        }
+        recurrenceShortLabel(parsed.recurrenceRule)?.let { pill(it, R.drawable.ic_repeat) }
+        prayerAnchorLabel(parsed.prayerAnchor)?.let { pill(it, R.drawable.ic_moon, p.goldSoft, p.gold) }
+        parsed.priority?.let { pr -> pill(priorityLabel(pr), R.drawable.ic_flag, p.surfaceAlt, p.priorityColor(pr)) }
+        parsed.listName?.let { name ->
+            val matched = allLists.firstOrNull { it.name.equals(name, ignoreCase = true) }
+            val color = matched?.let { SahlUi.parseColor(it.colorHex, p.green) } ?: p.green
+            pill("@${matched?.name ?: name}", R.drawable.ic_list, p.surfaceAlt, color)
+        }
+        parsed.tags.forEach { tag -> pill("#$tag", R.drawable.ic_tag) }
+        row.addView(SahlUi.iconButton(this, R.drawable.ic_close, getString(R.string.keep_raw_title), p, p.muted, dismiss)
+            .apply { layoutParams = SahlUi.lp(dp(34), dp(34)) })
+        target.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }, SahlUi.lp(bottom = dp(6)))
         SahlUi.applyFont(target)
+    }
+
+    private fun showSharedTaskSheet(initialTitle: String, initialNotes: String) {
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val titleField = SahlUi.wrappingField(this, getString(R.string.task_title_hint), p, maxLines = 4).apply {
+            setText(initialTitle)
+        }
+        val notesField = SahlUi.field(this, getString(R.string.task_notes_hint), p, multiline = true).apply {
+            minLines = 2
+            maxLines = 5
+            setText(initialNotes)
+        }
+        var shareDueDay: Long? = Fmt.today()
+        var sharePriority = 0
+        var shareListId: String? = null
+        val chipsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun refreshShareChips() {
+            chipsRow.removeAllViews()
+            val listObj = allLists.firstOrNull { it.id == shareListId }
+            chipsRow.addView(SahlUi.chip(
+                this, listObj?.name ?: getString(R.string.view_inbox), R.drawable.ic_inbox, p, listObj != null,
+                listObj?.let { SahlUi.parseColor(it.colorHex, p.green) },
+            ) {
+                val opts = listOf(SahlUi.Option(getString(R.string.view_inbox), R.drawable.ic_inbox, shareListId == null) {
+                    shareListId = null; refreshShareChips()
+                }) + allLists.map { l ->
+                    SahlUi.Option(l.name, R.drawable.ic_list, shareListId == l.id, SahlUi.parseColor(l.colorHex, p.green)) {
+                        shareListId = l.id; refreshShareChips()
+                    }
+                }
+                SahlUi.optionsSheet(this, getString(R.string.choose_list), opts)
+            }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(8)))
+            val dueLbl = shareDueDay?.let { Fmt.date(this, it) } ?: getString(R.string.no_date)
+            chipsRow.addView(SahlUi.chip(this, dueLbl, R.drawable.ic_calendar, p, shareDueDay != null) {
+                val today = Fmt.today()
+                SahlUi.optionsSheet(this, getString(R.string.choose_date), listOf(
+                    SahlUi.Option(getString(R.string.today), R.drawable.ic_today, shareDueDay == today, p.gold) { shareDueDay = today; refreshShareChips() },
+                    SahlUi.Option(getString(R.string.tomorrow), R.drawable.ic_calendar, shareDueDay == today + 1) { shareDueDay = today + 1; refreshShareChips() },
+                    SahlUi.Option(getString(R.string.no_date), R.drawable.ic_close, shareDueDay == null) { shareDueDay = null; refreshShareChips() },
+                ))
+            }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(8)))
+            chipsRow.addView(SahlUi.chip(
+                this, if (sharePriority > 0) priorityLabel(sharePriority) else getString(R.string.choose_priority),
+                R.drawable.ic_flag, p, sharePriority > 0, if (sharePriority > 0) p.priorityColor(sharePriority) else null,
+            ) {
+                SahlUi.optionsSheet(this, getString(R.string.choose_priority), (3 downTo 0).map { pr ->
+                    SahlUi.Option(priorityLabel(pr), R.drawable.ic_flag, sharePriority == pr, p.priorityColor(pr)) {
+                        sharePriority = pr; refreshShareChips()
+                    }
+                })
+            })
+            SahlUi.applyFont(chipsRow)
+        }
+        refreshShareChips()
+        content.addView(titleField, SahlUi.lp(bottom = dp(8)))
+        content.addView(notesField, SahlUi.lp(bottom = dp(10)))
+        content.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chipsRow)
+        }, SahlUi.lp(bottom = dp(6)))
+        SahlUi.bottomSheet(this, getString(R.string.share_capture_title), content, listOf(
+            SahlUi.Action(getString(R.string.cancel)),
+            SahlUi.Action(getString(R.string.add_task), primary = true) {
+                val cleanTitle = titleField.text?.toString()?.trim().orEmpty()
+                if (cleanTitle.isEmpty()) return@Action
+                val now = repo.stamp()
+                val order = (allTasks.maxOfOrNull { it.sortOrder } ?: 0L) + 1L
+                repo.saveTask(Task(
+                    id = Ids.uuid(),
+                    listId = shareListId,
+                    title = cleanTitle,
+                    notes = notesField.text?.toString()?.trim().orEmpty(),
+                    dueDateEpochDay = shareDueDay,
+                    priority = sharePriority,
+                    sortOrder = order,
+                    createdAt = now,
+                    updatedAt = now,
+                )) {
+                    reload()
+                    showBanner(getString(R.string.add_task))
+                }
+            },
+        ))
     }
 
     private fun showCalendarQuickAdd(epochDay: Long) {
@@ -1289,6 +1697,12 @@ class MainActivity : SahlActivity() {
             return
         }
         SahlUi.optionsSheet(this, t.title, listOfNotNull(
+            if (t.isCompleted) null else SahlUi.Option(getString(R.string.start_focus), R.drawable.ic_focus_timer, tint = p.green) {
+                startActivity(Intent(this, FocusActivity::class.java).putExtra(FocusActivity.EXTRA_TASK_ID, t.id))
+            },
+            if (t.isCompleted) null else SahlUi.Option(getString(R.string.quick_reschedule), R.drawable.ic_calendar, tint = p.gold) {
+                showQuickRescheduleSheet(t)
+            },
             if (t.isCompleted) null else SahlUi.Option(
                 getString(if (t.isPinnedToTop) R.string.unpin_from_top else R.string.pin_to_top),
                 R.drawable.ic_pin, tint = p.gold,
@@ -1314,6 +1728,63 @@ class MainActivity : SahlActivity() {
         ))
     }
 
+    private fun showQuickRescheduleSheet(t: Task) {
+        val today = Fmt.today()
+        fun applyDay(day: Long?) {
+            val prev = t.dueDateEpochDay
+            repo.saveTask(t.copy(dueDateEpochDay = day, dueTimeMin = if (day == null) null else t.dueTimeMin)) {
+                reload()
+                val lbl = day?.let { Fmt.date(this, it) } ?: getString(R.string.no_date)
+                showBanner(getString(R.string.task_rescheduled_msg, lbl), getString(R.string.undo)) {
+                    repo.saveTask(t.copy(dueDateEpochDay = prev, dueTimeMin = t.dueTimeMin)) { reload() }
+                }
+            }
+        }
+        SahlUi.optionsSheet(this, t.title, listOf(
+            SahlUi.Option(getString(R.string.today), R.drawable.ic_today, t.dueDateEpochDay == today, p.gold) { applyDay(today) },
+            SahlUi.Option(getString(R.string.tomorrow), R.drawable.ic_calendar, t.dueDateEpochDay == today + 1) { applyDay(today + 1) },
+            SahlUi.Option(getString(R.string.next_week), R.drawable.ic_week, t.dueDateEpochDay == today + 7) { applyDay(today + 7) },
+            SahlUi.Option(getString(R.string.pick_date), R.drawable.ic_calendar) {
+                val base = LocalDate.ofEpochDay(t.dueDateEpochDay ?: today)
+                DatePickerDialog(this, { _, y, m, d ->
+                    applyDay(LocalDate.of(y, m + 1, d).toEpochDay())
+                }, base.year, base.monthValue - 1, base.dayOfMonth).show()
+            },
+            SahlUi.Option(getString(R.string.no_date), R.drawable.ic_close, t.dueDateEpochDay == null) { applyDay(null) },
+            SahlUi.Option(getString(R.string.start_focus), R.drawable.ic_focus_timer, tint = p.green) {
+                startActivity(Intent(this, FocusActivity::class.java).putExtra(FocusActivity.EXTRA_TASK_ID, t.id))
+            },
+        ))
+    }
+
+    private fun toggleInlineChecklist(taskId: String) {
+        if (!expandedChecklistTaskIds.add(taskId)) {
+            expandedChecklistTaskIds.remove(taskId)
+            adapter.notifyDataSetChanged()
+            return
+        }
+        repo.io({ it.checklist(taskId) }, { items ->
+            if (!isDestroyed) {
+                checklistCache[taskId] = items
+                adapter.notifyDataSetChanged()
+            }
+        })
+    }
+
+    private fun sectionTitleAndColor(section: TaskPowerFeatures.Section): Pair<String, Int> = when (section) {
+        TaskPowerFeatures.Section.PINNED -> getString(R.string.section_pinned) to p.gold
+        TaskPowerFeatures.Section.OVERDUE -> getString(R.string.section_overdue) to p.red
+        TaskPowerFeatures.Section.TODAY -> getString(R.string.section_today) to p.gold
+        TaskPowerFeatures.Section.TOMORROW -> getString(R.string.section_tomorrow) to p.green
+        TaskPowerFeatures.Section.THIS_WEEK -> getString(R.string.section_this_week) to p.green
+        TaskPowerFeatures.Section.LATER -> getString(R.string.section_later) to p.muted
+        TaskPowerFeatures.Section.NO_DATE -> getString(R.string.section_no_date) to p.muted
+        TaskPowerFeatures.Section.PRIORITY_HIGH -> getString(R.string.priority_high) to p.red
+        TaskPowerFeatures.Section.PRIORITY_MEDIUM -> getString(R.string.priority_medium) to p.orange
+        TaskPowerFeatures.Section.PRIORITY_LOW -> getString(R.string.priority_low) to p.blue
+        TaskPowerFeatures.Section.PRIORITY_NONE -> getString(R.string.priority_none) to p.muted
+    }
+
     private fun showBanner(msg: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
         bannerMsg.text = msg
         if (actionLabel != null && onAction != null) {
@@ -1334,20 +1805,46 @@ class MainActivity : SahlActivity() {
         override fun getItem(pos: Int) = visibleTasks[pos]
         override fun getItemId(pos: Int) = pos.toLong()
 
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
         override fun getView(pos: Int, convertView: View?, parent: ViewGroup): View {
             val t = visibleTasks[pos]
             val today = Fmt.today()
             val selected = t.id in selectedTaskIds
             val wrap = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(0, dp(4), 0, dp(4))
+                setPadding(0, dp(3), 0, dp(3))
             }
+
+            // Grouped section header above the first task of each section
+            val section = TaskPowerFeatures.sectionFor(t, currentView, sortMode, today)
+            val prevSection = if (pos > 0) TaskPowerFeatures.sectionFor(visibleTasks[pos - 1], currentView, sortMode, today) else null
+            if (section != null && section != prevSection && visibleTasks.size > 1) {
+                val countInSection = visibleTasks.count { TaskPowerFeatures.sectionFor(it, currentView, sortMode, today) == section }
+                val (secLabel, secColor) = sectionTitleAndColor(section)
+                val secHeader = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4), if (pos == 0) dp(2) else dp(10), dp(4), dp(4))
+                }
+                secHeader.addView(View(this@MainActivity).apply { background = SahlUi.oval(secColor) },
+                    SahlUi.lp(dp(7), dp(7), end = dp(7)))
+                secHeader.addView(SahlUi.label(this@MainActivity, secLabel, p, 12.5f, bold = true, color = secColor),
+                    SahlUi.lp(0, WRAP_CONTENT, 1f))
+                secHeader.addView(SahlUi.label(this@MainActivity, Fmt.number(this@MainActivity, countInSection), p, 11.5f, bold = true, color = p.muted))
+                wrap.addView(secHeader, SahlUi.lp())
+            }
+
+            val cardContainer = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = SahlUi.shape(if (selected) p.greenSoft else p.surface,
+                    dp(16), dp(1), if (selected) p.green else p.ring)
+            }
+
             val row = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(12), dp(12), dp(12))
-                background = SahlUi.ripple(SahlUi.shape(if (selected) p.greenSoft else p.surface,
-                    dp(16), dp(1), if (selected) p.green else p.ring), p.green, dp(16))
+                setPadding(dp(10), dp(11), dp(10), dp(11))
+                background = SahlUi.ripple(null, p.green, dp(16))
                 isActivated = selected
                 isClickable = true; isFocusable = true
                 setOnClickListener {
@@ -1356,6 +1853,13 @@ class MainActivity : SahlActivity() {
                     else openTask(t)
                 }
                 setOnLongClickListener { toggleSelection(t); true }
+            }
+
+            // Subtle start-edge priority accent strip
+            if (t.priority > 0 && !t.isCompleted && t.trashedAt == 0L) {
+                row.addView(View(this@MainActivity).apply {
+                    background = SahlUi.shape(p.priorityColor(t.priority), dp(3))
+                }, SahlUi.lp(dp(4), dp(34), end = dp(6)))
             }
 
             if (t.trashedAt == 0L) {
@@ -1369,6 +1873,7 @@ class MainActivity : SahlActivity() {
                         else -> R.string.mark_complete
                     })
                     setOnClickListener {
+                        SahlUi.haptic(it, confirm = !t.isCompleted)
                         if (selectedTaskIds.isNotEmpty()) toggleSelection(t) else toggleComplete(t)
                     }
                     setOnLongClickListener { toggleSelection(t); true }
@@ -1382,7 +1887,7 @@ class MainActivity : SahlActivity() {
                         FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
                 }
                 checkHit.addView(circle, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
-                row.addView(checkHit, SahlUi.lp(dp(40), dp(40), end = dp(8)))
+                row.addView(checkHit, SahlUi.lp(dp(38), dp(38), end = dp(6)))
             }
 
             val col = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
@@ -1398,7 +1903,7 @@ class MainActivity : SahlActivity() {
                 }, SahlUi.lp(top = dp(2)))
             }
 
-            // Metadata line: due date, list name, checklist progress, tags
+            // Metadata line: due date, prayer anchor, repeat, interactive checklist pill, list, tag
             val meta = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             var hasMeta = false
             t.dueDateEpochDay?.let { day ->
@@ -1408,6 +1913,12 @@ class MainActivity : SahlActivity() {
                 meta.addView(SahlUi.icon(this@MainActivity, R.drawable.ic_calendar, color, 14), SahlUi.lp(dp(14), dp(14), end = dp(4)))
                 meta.addView(SahlUi.label(this@MainActivity, dateTxt, p, 12.5f, bold = overdue || day == today, color = color),
                     SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(10)))
+                hasMeta = true
+            }
+            prayerAnchorLabel(t.prayerAnchor)?.let { pLbl ->
+                meta.addView(SahlUi.icon(this@MainActivity, R.drawable.ic_moon, p.gold, 13), SahlUi.lp(dp(13), dp(13), end = dp(3)))
+                meta.addView(SahlUi.label(this@MainActivity, pLbl, p, 12f, color = p.gold).apply { isSingleLine = true },
+                    SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(8)))
                 hasMeta = true
             }
             if (t.recurrenceRule.isNotBlank() && !t.recurrenceRule.equals("None", true)) {
@@ -1420,9 +1931,25 @@ class MainActivity : SahlActivity() {
             progressMap[t.id]?.let { (done, total) ->
                 if (total > 0) {
                     val fg = if (done == total) p.green else p.muted
-                    meta.addView(SahlUi.icon(this@MainActivity, R.drawable.ic_done_all, fg, 14), SahlUi.lp(dp(14), dp(14), end = dp(3)))
-                    meta.addView(SahlUi.label(this@MainActivity, getString(R.string.checklist_progress_fmt, done, total), p, 12.5f, bold = done == total, color = fg),
-                        SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(10)))
+                    val isExpanded = t.id in expandedChecklistTaskIds
+                    val checkPill = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(6), dp(2), dp(6), dp(2))
+                        background = SahlUi.ripple(
+                            SahlUi.shape(if (isExpanded) p.greenSoft else p.surfaceAlt, dp(10), dp(1), if (isExpanded) p.green else p.ring),
+                            p.green, dp(10),
+                        )
+                        isClickable = true; isFocusable = true
+                        contentDescription = getString(R.string.checklist_expand_desc)
+                        tag = "checklist_toggle:${t.id}"
+                        setOnClickListener { toggleInlineChecklist(t.id) }
+                    }
+                    checkPill.addView(SahlUi.icon(this@MainActivity, R.drawable.ic_done_all, fg, 13), SahlUi.lp(dp(13), dp(13), end = dp(3)))
+                    checkPill.addView(SahlUi.label(this@MainActivity, getString(R.string.checklist_progress_fmt, done, total), p, 12f, bold = done == total || isExpanded, color = fg))
+                    checkPill.addView(SahlUi.icon(this@MainActivity, if (isExpanded) R.drawable.ic_up else R.drawable.ic_down, fg, 14),
+                        SahlUi.lp(dp(14), dp(14), start = dp(2)))
+                    meta.addView(checkPill, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(8)))
                     hasMeta = true
                 }
             }
@@ -1464,7 +1991,143 @@ class MainActivity : SahlActivity() {
                 })
             }
 
-            wrap.addView(row, SahlUi.lp())
+            cardContainer.addView(row, SahlUi.lp())
+
+            // Inline expandable checklist directly inside the task card
+            if (t.id in expandedChecklistTaskIds && t.trashedAt == 0L) {
+                val subItems = checklistCache[t.id].orEmpty()
+                if (subItems.isNotEmpty()) {
+                    cardContainer.addView(View(this@MainActivity).apply { setBackgroundColor(p.ring) },
+                        SahlUi.lp(MATCH_PARENT, dp(1), start = dp(12), end = dp(12)))
+                    val subCol = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(14), dp(6), dp(14), dp(10))
+                        tag = "inline_checklist:${t.id}"
+                    }
+                    subItems.forEach { item ->
+                        val subRow = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(dp(4), dp(5), dp(4), dp(5))
+                            background = SahlUi.ripple(null, p.green, dp(10))
+                            isClickable = true; isFocusable = true
+                            setOnClickListener {
+                                SahlUi.haptic(it, confirm = !item.isDone)
+                                val updated = item.copy(isDone = !item.isDone, updatedAt = repo.stamp())
+                                checklistCache[t.id] = subItems.map { old -> if (old.id == item.id) updated else old }
+                                repo.saveItem(updated) { reload() }
+                                adapter.notifyDataSetChanged()
+                            }
+                        }
+                        val subCircle = FrameLayout(this@MainActivity).apply {
+                            background = if (item.isDone) SahlUi.oval(p.green) else SahlUi.oval(Color.TRANSPARENT, dp(2), p.muted)
+                            if (item.isDone) addView(
+                                SahlUi.icon(this@MainActivity, R.drawable.ic_check, Color.WHITE, 12),
+                                FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER),
+                            )
+                        }
+                        subRow.addView(subCircle, SahlUi.lp(dp(18), dp(18), end = dp(10)))
+                        subRow.addView(SahlUi.label(this@MainActivity, item.text, p, 13.5f, color = if (item.isDone) p.muted else p.ink).apply {
+                            if (item.isDone) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+                            maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                        }, SahlUi.lp(0, WRAP_CONTENT, 1f))
+                        subCol.addView(subRow, SahlUi.lp())
+                    }
+                    cardContainer.addView(subCol, SahlUi.lp())
+                }
+            }
+
+            // Swipe-to-complete (toward END) & swipe-to-reschedule (toward START)
+            if (selectedTaskIds.isEmpty() && t.trashedAt == 0L) {
+                val swipeFrame = FrameLayout(this@MainActivity)
+                val bgComplete = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                    setPadding(dp(18), 0, dp(18), 0)
+                    background = SahlUi.shape(p.green, dp(16))
+                    visibility = View.INVISIBLE
+                    addView(SahlUi.icon(this@MainActivity, R.drawable.ic_check, Color.WHITE, 22), SahlUi.lp(dp(22), dp(22), end = dp(8)))
+                    addView(SahlUi.label(this@MainActivity, getString(R.string.swipe_complete_hint), p, 14f, bold = true, color = Color.WHITE))
+                }
+                val bgReschedule = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                    setPadding(dp(18), 0, dp(18), 0)
+                    background = SahlUi.shape(p.gold, dp(16))
+                    visibility = View.INVISIBLE
+                    addView(SahlUi.label(this@MainActivity, getString(R.string.swipe_reschedule_hint), p, 14f, bold = true, color = Color.WHITE),
+                        SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(8)))
+                    addView(SahlUi.icon(this@MainActivity, R.drawable.ic_calendar, Color.WHITE, 22), SahlUi.lp(dp(22), dp(22)))
+                }
+                swipeFrame.addView(bgComplete, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                swipeFrame.addView(bgReschedule, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                swipeFrame.addView(cardContainer, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+                val touchSlop = ViewConfiguration.get(this@MainActivity).scaledTouchSlop
+                val threshold = dp(76).toFloat()
+                val maxSlide = dp(120).toFloat()
+                val rtl = SahlUi.isArabic(this@MainActivity)
+                var downX = 0f
+                var downY = 0f
+                var swiping = false
+                var ticked = false
+
+                row.setOnTouchListener { v, ev ->
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            downX = ev.rawX; downY = ev.rawY; swiping = false; ticked = false
+                            false
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = ev.rawX - downX
+                            val dy = ev.rawY - downY
+                            if (!swiping && abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.4f) {
+                                swiping = true
+                                v.parent?.requestDisallowInterceptTouchEvent(true)
+                                listView.requestDisallowInterceptTouchEvent(true)
+                            }
+                            if (swiping) {
+                                val clamped = dx.coerceIn(-maxSlide, maxSlide)
+                                cardContainer.translationX = clamped
+                                val towardEnd = if (rtl) clamped < 0f else clamped > 0f
+                                bgComplete.visibility = if (towardEnd) View.VISIBLE else View.INVISIBLE
+                                bgReschedule.visibility = if (!towardEnd) View.VISIBLE else View.INVISIBLE
+                                val crossed = abs(clamped) >= threshold
+                                if (crossed && !ticked) {
+                                    ticked = true
+                                    SahlUi.haptic(cardContainer)
+                                } else if (!crossed) {
+                                    ticked = false
+                                }
+                                true
+                            } else false
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            if (swiping) {
+                                val tx = cardContainer.translationX
+                                val triggered = ev.actionMasked == MotionEvent.ACTION_UP && abs(tx) >= threshold
+                                val towardEnd = if (rtl) tx < 0f else tx > 0f
+                                cardContainer.animate().translationX(0f).setDuration(180L).withEndAction {
+                                    bgComplete.visibility = View.INVISIBLE
+                                    bgReschedule.visibility = View.INVISIBLE
+                                }.start()
+                                swiping = false
+                                listView.requestDisallowInterceptTouchEvent(false)
+                                if (triggered) {
+                                    SahlUi.haptic(cardContainer, confirm = true)
+                                    if (towardEnd) toggleComplete(t) else showQuickRescheduleSheet(t)
+                                }
+                                true
+                            } else false
+                        }
+                        else -> false
+                    }
+                }
+                wrap.addView(swipeFrame, SahlUi.lp())
+            } else {
+                wrap.addView(cardContainer, SahlUi.lp())
+            }
+
             SahlUi.applyFont(wrap)
             return wrap
         }

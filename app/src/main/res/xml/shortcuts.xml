@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_add"
+        android:enabled="true"
+        android:icon="@drawable/ic_add"
+        android:shortcutShortLabel="@string/shortcut_quick_add_short"
+        android:shortcutLongLabel="@string/shortcut_quick_add_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.sahl.tasks"
+            android:targetClass="com.sahl.tasks.MainActivity">
+            <extra android:name="com.sahl.tasks.extra.QUICK_ADD" android:value="true" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="today"
+        android:enabled="true"
+        android:icon="@drawable/ic_today"
+        android:shortcutShortLabel="@string/shortcut_today_short"
+        android:shortcutLongLabel="@string/shortcut_today_long">
+        <intent
+            android:action="com.sahl.tasks.OPEN_TODAY"
+            android:targetPackage="com.sahl.tasks"
+            android:targetClass="com.sahl.tasks.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="habits"
+        android:enabled="true"
+        android:icon="@drawable/ic_habit_streak"
+        android:shortcutShortLabel="@string/shortcut_habits_short"
+        android:shortcutLongLabel="@string/shortcut_habits_long">
+        <intent
+            android:action="com.sahl.tasks.OPEN_HABITS"
+            android:targetPackage="com.sahl.tasks"
+            android:targetClass="com.sahl.tasks.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="focus"
+        android:enabled="true"
+        android:icon="@drawable/ic_focus_timer"
+        android:shortcutShortLabel="@string/shortcut_focus_short"
+        android:shortcutLongLabel="@string/shortcut_focus_long">
+        <intent
+            android:action="com.sahl.tasks.OPEN_FOCUS"
+            android:targetPackage="com.sahl.tasks"
+            android:targetClass="com.sahl.tasks.MainActivity" />
+    </shortcut>
+</shortcuts>

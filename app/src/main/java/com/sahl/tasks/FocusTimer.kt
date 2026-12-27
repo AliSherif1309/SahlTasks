@@ -144,6 +144,25 @@ internal object FocusTimer {
         finish(context, db, session, clock(context))
     }
 
+    /** Extends an active or paused countdown session by [extraMinutes] (capped at [MAX_MINUTES]). */
+    fun extend(context: Context, db: TaskDb, id: String, extraMinutes: Int): Boolean {
+        val session = current(context)?.takeIf { it.id == id && !it.isStopwatch } ?: return false
+        if (extraMinutes <= 0) return false
+        val maxMs = MAX_MINUTES * MINUTE_MS
+        val addMs = minOf(extraMinutes * MINUTE_MS, (maxMs - session.duration).coerceAtLeast(0L))
+        if (addMs <= 0L) return false
+        val now = clock(context)
+        val updated = if (session.started == null) {
+            session.copy(duration = session.duration + addMs, leftAtStart = session.leftAtStart + addMs)
+        } else {
+            val rem = session.remaining(now) + addMs
+            session.copy(duration = session.duration + addMs, leftAtStart = rem, started = now)
+        }
+        save(context, updated)
+        if (updated.started != null) arm(context, db, updated, updated.leftAtStart)
+        return true
+    }
+
     fun reconcile(context: Context, db: TaskDb, id: String? = null) {
         val session = current(context)?.takeIf { id == null || it.id == id } ?: return
         val started = session.started ?: return

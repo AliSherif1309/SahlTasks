@@ -46,6 +46,12 @@
                 <action android:name="com.sahl.action.UNION_APP" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
             <meta-data android:name="com.sahl.union.short_label" android:resource="@string/union_short_label" />
             <meta-data android:name="com.sahl.union.order" android:value="60" />
         </activity>
