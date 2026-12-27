@@ -11,11 +11,13 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DecimalStyle
+import java.time.format.TextStyle
 import java.util.Locale
 
 internal object StatsEngine {
@@ -35,6 +37,11 @@ internal object StatsEngine {
         val habitsScheduledToday: Int,
         val bestHabitStreak: Int,
         val last7Days: List<DayPoint>,
+        val previousWeekCompleted: Int = 0,
+        val previousWeekFocusMin: Int = 0,
+        val last30Days: List<DayPoint> = emptyList(),
+        val last30ActivityScores: List<Int> = emptyList(),
+        val bestDayOfWeek: DayOfWeek? = null,
     )
 
     fun compute(
@@ -69,6 +76,31 @@ internal object StatsEngine {
             val d = weekStart + offset
             DayPoint(d, completedByDay[d] ?: 0, focusByDay[d] ?: 0)
         }
+        val prevWeekStart = weekStart - 7
+        val prevWeekCompleted = (0..6).sumOf { completedByDay[prevWeekStart + it] ?: 0 }
+        val prevWeekFocusMin = (0..6).sumOf { focusByDay[prevWeekStart + it] ?: 0 }
+
+        val habitDoneByDay = mutableMapOf<Long, Int>()
+        val activeHabits = habits.filter { !it.isArchived && it.deletedAt == 0L }
+        val habitTargets = activeHabits.associate { h ->
+            h.id to if (h.goalType == HabitGoal.CHECK) 1 else h.targetCount.coerceAtLeast(1)
+        }
+        val liveLogs = habitLogs.filter { it.deletedAt == 0L }
+        for (log in liveLogs) {
+            val target = habitTargets[log.habitId] ?: continue
+            if (log.value >= target) {
+                habitDoneByDay[log.epochDay] = (habitDoneByDay[log.epochDay] ?: 0) + 1
+            }
+        }
+        val start30 = todayEpoch - 29
+        val last30 = (0..29).map { offset ->
+            val d = start30 + offset
+            DayPoint(d, completedByDay[d] ?: 0, focusByDay[d] ?: 0)
+        }
+        val last30Scores = last30.map { pt ->
+            pt.completedTasks + (habitDoneByDay[pt.epochDay] ?: 0) + (pt.focusMinutes / 15)
+        }
+        val bestDow = TaskPowerFeatures.bestDayOfWeek(last30)
 
         // Consecutive days ending today (or yesterday if nothing completed yet today) with >= 1 completed task.
         var streak = 0
@@ -78,8 +110,6 @@ internal object StatsEngine {
             cursor--
         }
 
-        val activeHabits = habits.filter { !it.isArchived && it.deletedAt == 0L }
-        val liveLogs = habitLogs.filter { it.deletedAt == 0L }
         val scheduledToday = activeHabits.filter { h ->
             HabitEngine.calendar(h, liveLogs, today.year, today.monthValue, today)
                 .flatten().filterNotNull().any { it.date == today && it.status != HabitDayStatus.NOT_SCHEDULED }
@@ -104,6 +134,11 @@ internal object StatsEngine {
             habitsScheduledToday = scheduledToday.size,
             bestHabitStreak = bestHabitStreak,
             last7Days = last7,
+            previousWeekCompleted = prevWeekCompleted,
+            previousWeekFocusMin = prevWeekFocusMin,
+            last30Days = last30,
+            last30ActivityScores = last30Scores,
+            bestDayOfWeek = bestDow,
         )
     }
 }
@@ -156,17 +191,44 @@ class StatsActivity : SahlActivity() {
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row1.addView(kpiCard(getString(R.string.stats_completed_today), Fmt.number(this, r.completedToday), p.green),
             SahlUi.lp(0, WRAP_CONTENT, 1f, end = dp(6)))
-        row1.addView(kpiCard(getString(R.string.stats_completed_week), Fmt.number(this, r.completedWeek), p.green),
-            SahlUi.lp(0, WRAP_CONTENT, 1f, start = dp(6)))
+        row1.addView(kpiCard(
+            getString(R.string.stats_completed_week),
+            Fmt.number(this, r.completedWeek),
+            p.green,
+            trendText(r.completedWeek, r.previousWeekCompleted),
+        ), SahlUi.lp(0, WRAP_CONTENT, 1f, start = dp(6)))
         body.addView(row1, SahlUi.lp(bottom = dp(10)))
 
         // ---- Top KPI row 2: Streak & Focus this week ----
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row2.addView(kpiCard(getString(R.string.stats_streak), getString(R.string.stats_days_fmt, Fmt.number(this, r.completionStreakDays)), p.gold),
             SahlUi.lp(0, WRAP_CONTENT, 1f, end = dp(6)))
-        row2.addView(kpiCard(getString(R.string.stats_focus_week), getString(R.string.stats_min_fmt, Fmt.number(this, r.focusWeekMin)), p.gold),
-            SahlUi.lp(0, WRAP_CONTENT, 1f, start = dp(6)))
+        row2.addView(kpiCard(
+            getString(R.string.stats_focus_week),
+            getString(R.string.stats_min_fmt, Fmt.number(this, r.focusWeekMin)),
+            p.gold,
+            trendText(r.focusWeekMin, r.previousWeekFocusMin),
+        ), SahlUi.lp(0, WRAP_CONTENT, 1f, start = dp(6)))
         body.addView(row2, SahlUi.lp(bottom = dp(14)))
+
+        // ---- 30-day Emerald & Gold Activity Heatmap ----
+        if (r.last30ActivityScores.isNotEmpty()) {
+            val heatCard = SahlUi.card(this, p)
+            val heatHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            heatHeader.addView(SahlUi.label(this, getString(R.string.stats_heatmap_title), p, 16f, bold = true),
+                SahlUi.lp(0, WRAP_CONTENT, 1f))
+            heatHeader.addView(SahlUi.label(this, getString(R.string.stats_heatmap_less), p, 11f, color = p.muted),
+                SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(4)))
+            listOf(p.surfaceAlt, 0x441E8A70, 0x991E8A70.toInt(), p.green, p.gold).forEach { c ->
+                heatHeader.addView(View(this).apply { background = SahlUi.shape(c, dp(3)) },
+                    SahlUi.lp(dp(10), dp(10), end = dp(3)))
+            }
+            heatHeader.addView(SahlUi.label(this, getString(R.string.stats_heatmap_more), p, 11f, color = p.muted))
+            heatCard.addView(heatHeader, SahlUi.lp(bottom = dp(10)))
+            heatCard.addView(HeatmapView(this, p, r.last30ActivityScores).apply { tag = "stats_heatmap_30d" },
+                SahlUi.lp(MATCH_PARENT, dp(96)))
+            body.addView(heatCard, SahlUi.lp(bottom = dp(12)))
+        }
 
         // ---- 7-day completion bar chart ----
         val chartCard = SahlUi.card(this, p)
@@ -207,16 +269,70 @@ class StatsActivity : SahlActivity() {
         statRow(getString(R.string.stats_total_focus), getString(R.string.stats_min_fmt, Fmt.number(this, r.focusTotalMin)), p.gold)
         statRow(getString(R.string.stats_habits_today), "${Fmt.number(this, r.habitsDoneToday)} / ${Fmt.number(this, r.habitsScheduledToday)}", p.green)
         statRow(getString(R.string.stats_best_habit_streak), getString(R.string.stats_days_fmt, Fmt.number(this, r.bestHabitStreak)), p.gold)
+        r.bestDayOfWeek?.let { dow ->
+            statRow(getString(R.string.stats_best_day), dow.getDisplayName(TextStyle.FULL, locale), p.green)
+        }
         body.addView(summaryCard, SahlUi.lp())
 
         SahlUi.applyFont(body)
     }
 
-    private fun kpiCard(title: String, value: String, accent: Int): LinearLayout =
+    private fun trendText(current: Int, previous: Int): Pair<String, Int>? {
+        val delta = TaskPowerFeatures.weekTrendDelta(current, previous) ?: return null
+        return when {
+            delta > 0 -> getString(R.string.stats_vs_last_week_up, Fmt.number(this, delta)) to p.green
+            delta < 0 -> getString(R.string.stats_vs_last_week_down, Fmt.number(this, delta)) to p.muted
+            else -> getString(R.string.stats_vs_last_week_same) to p.muted
+        }
+    }
+
+    private fun kpiCard(title: String, value: String, accent: Int, trend: Pair<String, Int>? = null): LinearLayout =
         SahlUi.card(this, p, padDp = 14).apply {
             addView(SahlUi.label(this@StatsActivity, value, p, 24f, bold = true, color = accent))
             addView(SahlUi.label(this@StatsActivity, title, p, 12.5f, color = p.muted), SahlUi.lp(top = dp(4)))
+            if (trend != null) {
+                addView(SahlUi.label(this@StatsActivity, trend.first, p, 11.5f, bold = true, color = trend.second),
+                    SahlUi.lp(top = dp(4)))
+            }
         }
+
+    /** 30-day (3 rows × 10 days) Emerald & Gold activity heatmap. */
+    private class HeatmapView(
+        context: Context,
+        private val p: SahlUi.Palette,
+        private val scores: List<Int>,
+    ) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rect = RectF()
+        private val gap = SahlUi.dp(context, 5).toFloat()
+        private val corner = SahlUi.dp(context, 5).toFloat()
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (scores.isEmpty()) return
+            val cols = 10
+            val rows = (scores.size + cols - 1) / cols
+            val cellW = ((width - gap * (cols - 1)) / cols).coerceAtLeast(1f)
+            val cellH = ((height - gap * (rows - 1)) / rows).coerceAtLeast(1f)
+            val maxScore = (scores.maxOrNull() ?: 0).coerceAtLeast(1)
+            scores.forEachIndexed { idx, score ->
+                val row = idx / cols
+                val col = if (layoutDirection == LAYOUT_DIRECTION_RTL) (cols - 1 - (idx % cols)) else (idx % cols)
+                val left = col * (cellW + gap)
+                val top = row * (cellH + gap)
+                val ratio = score.toFloat() / maxScore.toFloat()
+                paint.color = when {
+                    score <= 0 -> p.surfaceAlt
+                    ratio >= 0.85f -> p.gold
+                    ratio >= 0.55f -> p.green
+                    ratio >= 0.25f -> 0x991E8A70.toInt()
+                    else -> 0x441E8A70
+                }
+                rect.set(left, top, left + cellW, top + cellH)
+                canvas.drawRoundRect(rect, corner, corner, paint)
+            }
+        }
+    }
 
     private class BarChartView(
         context: Context,
