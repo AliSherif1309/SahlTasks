@@ -7,7 +7,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 
-enum class HabitDayStatus { DONE, PARTIAL, MISSED, NOT_SCHEDULED, FUTURE }
+enum class HabitDayStatus { DONE, PARTIAL, MISSED, CATCH_UP, NOT_SCHEDULED, FUTURE }
 data class HabitCalendarDay(val date: LocalDate, val status: HabitDayStatus, val scheduledIndicator: Boolean = false)
 data class HabitStats(val currentStreak: Int, val bestStreak: Int, val totalCompletions: Int,
     val completionRate30d: Double, val currentWeekProgress: Int)
@@ -125,7 +125,7 @@ object HabitEngine {
     internal fun dueIncompleteForDate(habits: List<Habit>, logs: List<HabitLog>, date: LocalDate): List<Habit> =
         digestProgressForDate(habits, logs, date).remaining
     internal fun isScheduledIndicator(h: Habit, date: LocalDate, status: HabitDayStatus, start: LocalDate?): Boolean {
-        if (status == HabitDayStatus.DONE || status == HabitDayStatus.PARTIAL || status == HabitDayStatus.MISSED) return false
+        if (status == HabitDayStatus.DONE || status == HabitDayStatus.PARTIAL || status == HabitDayStatus.MISSED || status == HabitDayStatus.CATCH_UP) return false
         if (start != null && date < start) return false
         return scheduled(h, date)
     }
@@ -134,8 +134,10 @@ object HabitEngine {
     private fun values(logs: List<HabitLog>, id: String): Map<Long, Int> = logs.filter { it.habitId == id && it.deletedAt == 0L }.associate { it.epochDay to it.value }
     private fun status(h: Habit, date: LocalDate, today: LocalDate, values: Map<Long, Int>, start: LocalDate?): HabitDayStatus {
         if (date > today) return HabitDayStatus.FUTURE
-        if (!scheduled(h, date)) return HabitDayStatus.NOT_SCHEDULED
         val value = values[date.toEpochDay()] ?: 0
+        if (!scheduled(h, date)) {
+            return if (value > 0) HabitDayStatus.CATCH_UP else HabitDayStatus.NOT_SCHEDULED
+        }
         if (start != null && date < start) {
             return when {
                 done(h, value) -> HabitDayStatus.DONE
@@ -222,6 +224,7 @@ object HabitEngine {
         var scheduledCount = 0
         var completedCount = 0
         var partialCount = 0
+        var catchUpCount = 0
         for (h in activeHabits) {
             val v = logsByHabit[h.id].orEmpty()
             val start = starts[h.id]
@@ -240,12 +243,14 @@ object HabitEngine {
                         partialCount++
                     }
                     HabitDayStatus.MISSED -> scheduledCount++
+                    HabitDayStatus.CATCH_UP -> catchUpCount++
                     HabitDayStatus.NOT_SCHEDULED, HabitDayStatus.FUTURE -> Unit
                 }
             }
         }
         val (status, scheduledIndicator) = when {
             date > today -> HabitDayStatus.FUTURE to (scheduledCount > 0)
+            scheduledCount == 0 && catchUpCount > 0 -> HabitDayStatus.CATCH_UP to false
             scheduledCount == 0 -> HabitDayStatus.NOT_SCHEDULED to false
             completedCount == scheduledCount -> HabitDayStatus.DONE to false
             completedCount > 0 || partialCount > 0 -> HabitDayStatus.PARTIAL to false

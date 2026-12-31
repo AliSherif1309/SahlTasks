@@ -417,4 +417,70 @@ class HabitEngineTest {
         assertEquals(refToday.minusDays(1), steppedBack.windowEndDate)
         assertEquals(refToday, HabitEngine.shiftSelectedDay(todayWindow, 1, refToday).selectedDate)
     }
+
+    @Test fun offScheduleCatchUpCompletionShowsAsCatchUpOnCalendar() {
+        val zone = ZoneId.of("UTC")
+        // Habit scheduled only on Tuesdays (2), mirroring the user's weekly habit.
+        val createdAt = ZonedDateTime.of(2026, 12, 1, 9, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val tuesdays = Habit("h", "Kenazole", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "2", createdAt = createdAt)
+        val evalToday = LocalDate.of(2027, 1, 1) // Friday
+        val logs = listOf(
+            log("2026-12-15"), // Tuesday (scheduled -> DONE)
+            log("2026-12-22"), // Tuesday (scheduled -> DONE)
+            // 2026-12-29 Tuesday missed (MISSED)
+            log("2026-12-30"), // Wednesday (unscheduled -> CATCH_UP)
+            HabitLog("h", LocalDate.of(2026, 12, 31).toEpochDay(), 1, deletedAt = 999L), // deleted -> NOT_SCHEDULED
+        )
+
+        val decDays = HabitEngine.calendar(tuesdays, logs, 2026, 12, evalToday, zone)
+            .flatten().filterNotNull().associateBy { it.date.dayOfMonth }
+        assertEquals(HabitDayStatus.DONE, decDays[15]?.status)
+        assertEquals(HabitDayStatus.DONE, decDays[22]?.status)
+        assertEquals(HabitDayStatus.MISSED, decDays[29]?.status)
+        assertEquals(HabitDayStatus.CATCH_UP, decDays[30]?.status)
+        assertFalse(decDays[30]!!.scheduledIndicator)
+        assertEquals(HabitDayStatus.NOT_SCHEDULED, decDays[31]?.status)
+
+        // Stats stay scoped to scheduled occurrences.
+        val stats = HabitEngine.stats(tuesdays, logs, evalToday, zone)
+        assertEquals(2, stats.totalCompletions)
+        assertEquals(0, stats.currentStreak)
+        assertEquals(2, stats.bestStreak)
+        assertEquals(0.5, stats.completionRate30d, 1e-9)
+
+        // Count habit logged off-schedule also appears as CATCH_UP.
+        val countTue = Habit("ct", "Stretch", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "2",
+            goalType = HabitGoal.COUNT, targetCount = 3, createdAt = createdAt)
+        val countDays = HabitEngine.calendar(countTue, listOf(HabitLog("ct", LocalDate.of(2026, 12, 30).toEpochDay(), 1)),
+            2026, 12, evalToday, zone).flatten().filterNotNull().associateBy { it.date.dayOfMonth }
+        assertEquals(HabitDayStatus.CATCH_UP, countDays[30]?.status)
+    }
+
+    @Test fun globalCalendarShowsCatchUpOnlyWhenDayHasNoScheduledHabits() {
+        val zone = ZoneId.of("UTC")
+        val createdAt = ZonedDateTime.of(2026, 12, 1, 9, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val tueHabit = Habit("tue", "Treatment", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "2", createdAt = createdAt)
+        val thuHabit = Habit("thu", "Review", frequencyType = HabitFrequency.WEEKDAYS, weekdaysCsv = "4", createdAt = createdAt)
+        val evalToday = LocalDate.of(2027, 1, 1)
+
+        // Catch-up on Wed Dec 30 (no scheduled habits) -> day status is CATCH_UP.
+        val wedSummary = HabitEngine.globalDaySummary(
+            listOf(tueHabit, thuHabit),
+            listOf(HabitLog("tue", LocalDate.of(2026, 12, 30).toEpochDay(), 1)),
+            LocalDate.of(2026, 12, 30), evalToday, zone,
+        )
+        assertEquals(HabitDayStatus.CATCH_UP, wedSummary.status)
+        assertEquals(0, wedSummary.scheduledCount)
+        assertFalse(wedSummary.scheduledIndicator)
+
+        // Catch-up on Thu Dec 31 (thuHabit is scheduled and missed) -> day status stays MISSED.
+        val thuSummary = HabitEngine.globalDaySummary(
+            listOf(tueHabit, thuHabit),
+            listOf(HabitLog("tue", LocalDate.of(2026, 12, 31).toEpochDay(), 1)),
+            LocalDate.of(2026, 12, 31), evalToday, zone,
+        )
+        assertEquals(HabitDayStatus.MISSED, thuSummary.status)
+        assertEquals(1, thuSummary.scheduledCount)
+        assertEquals(0, thuSummary.completedCount)
+    }
 }

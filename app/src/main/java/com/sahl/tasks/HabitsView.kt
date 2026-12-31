@@ -45,21 +45,9 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
     private fun tint(color: Int, alpha: Int) = (color and 0x00FFFFFF) or (alpha shl 24)
     private fun formatNumber(value: Int): String =
         NumberFormat.getIntegerInstance(locale).apply { isGroupingUsed = false }.format(value)
-    private fun dayColors(status: HabitDayStatus, scheduledIndicator: Boolean = false): Pair<Int, Int> = when (status) {
-        HabitDayStatus.DONE -> tint(emeraldAccent, 56) to emeraldAccent
-        HabitDayStatus.PARTIAL -> tint(goldAccent, 51) to goldAccent
-        HabitDayStatus.MISSED -> tint(p.red, 36) to tint(p.red, 155)
-        HabitDayStatus.FUTURE, HabitDayStatus.NOT_SCHEDULED ->
-            if (scheduledIndicator) p.surfaceAlt to tint(emeraldAccent, 128)
-            else p.surfaceAlt to Color.TRANSPARENT
-    }
-    private fun statusLabel(status: HabitDayStatus): Int = when (status) {
-        HabitDayStatus.DONE -> R.string.hd_done
-        HabitDayStatus.PARTIAL -> R.string.hd_partial
-        HabitDayStatus.MISSED -> R.string.hd_missed
-        HabitDayStatus.NOT_SCHEDULED -> R.string.hd_not_scheduled
-        HabitDayStatus.FUTURE -> R.string.hd_future
-    }
+    private fun dayColors(status: HabitDayStatus, scheduledIndicator: Boolean = false): Pair<Int, Int> =
+        HabitCalendarUi.dayColors(p, status, scheduledIndicator)
+    private fun statusLabel(status: HabitDayStatus): Int = HabitCalendarUi.statusLabel(status)
     private fun rangeTitle(start: LocalDate, end: LocalDate): String = when {
         start.year == end.year && start.monthValue == end.monthValue -> dateText(end, "LLLL yyyy")
         start.year == end.year -> "${dateText(start, "MMM")} \u2013 ${dateText(end, "MMM yyyy")}"
@@ -312,10 +300,11 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
                     val dotColor = when (daySummary.status) {
                         HabitDayStatus.DONE -> p.green
                         HabitDayStatus.PARTIAL -> p.gold
+                        HabitDayStatus.CATCH_UP -> p.blue
                         else -> p.green
                     }
                     background = SahlUi.oval(dotColor)
-                    visibility = if (daySummary.status == HabitDayStatus.DONE || daySummary.status == HabitDayStatus.PARTIAL) View.VISIBLE else View.INVISIBLE
+                    visibility = if (daySummary.status == HabitDayStatus.DONE || daySummary.status == HabitDayStatus.PARTIAL || daySummary.status == HabitDayStatus.CATCH_UP) View.VISIBLE else View.INVISIBLE
                 }, LayoutParams(dp(5), dp(5)))
                 strip.addView(column, LayoutParams(0, WRAP_CONTENT, 1f))
             }
@@ -558,13 +547,13 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
                         val hasNote = day.date.toEpochDay() in notedDays
                         val (fill, border) = dayColors(day.status, day.scheduledIndicator)
                         val dayLabel = label(formatNumber(day.date.dayOfMonth), 15f,
-                            isToday || isSelected || day.status == HabitDayStatus.DONE,
+                            isToday || isSelected || day.status == HabitDayStatus.DONE || day.status == HabitDayStatus.CATCH_UP,
                             if (border == Color.TRANSPARENT && !isToday && !isSelected) p.muted else p.ink).apply {
                             gravity = Gravity.CENTER
                             textAlignment = View.TEXT_ALIGNMENT_CENTER
                             setPadding(0, 0, 0, 0)
                             setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-                            val tileBackground = SahlUi.shape(fill, dp(10), dp(1), border)
+                            val tileBackground = HabitCalendarUi.tileBackground(activity, p, day.status, day.scheduledIndicator)
                             background = when {
                                 isSelected -> LayerDrawable(arrayOf(
                                     SahlUi.shape(p.surface, dp(12), dp(2), SahlUi.EMERALD), tileBackground
@@ -629,18 +618,7 @@ class HabitsView(private val activity: Activity, private val db: TaskDb,
             }
         })
         card.addView(grid)
-        card.addView(LinearLayout(activity).apply {
-            gravity = Gravity.CENTER
-            listOf(HabitDayStatus.DONE, HabitDayStatus.PARTIAL, HabitDayStatus.MISSED).forEachIndexed { index, status ->
-                addView(View(activity).apply { background = SahlUi.oval(dayColors(status).second) },
-                    SahlUi.lp(dp(8), dp(8), start = if (index == 0) 0 else dp(8), end = dp(4)))
-                addView(label(text(statusLabel(status)), 11f, color = p.muted))
-            }
-            addView(View(activity).apply {
-                background = SahlUi.oval(Color.TRANSPARENT, dp(1), tint(emeraldAccent, 165))
-            }, SahlUi.lp(dp(8), dp(8), start = dp(8), end = dp(4)))
-            addView(label(text(R.string.hd_scheduled), 11f, color = p.muted))
-        }, SahlUi.lp(top = dp(10), bottom = dp(4)))
+        card.addView(HabitCalendarUi.legend(activity, p), SahlUi.lp(top = dp(10), bottom = dp(4)))
         render()
         sheet = SahlUi.bottomSheet(activity, text(R.string.habit_calendar_title), card, listOf(
             SahlUi.Action(text(R.string.today)) {
