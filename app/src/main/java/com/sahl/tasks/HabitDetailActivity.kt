@@ -229,13 +229,13 @@ class HabitDetailActivity : SahlActivity() {
                             val hasNote = log?.note?.isNotBlank() == true
                             val (fill, border) = dayColors(day.status, day.scheduledIndicator)
                             val dayLabel = SahlUi.label(this@HabitDetailActivity, habitNumber(day.date.dayOfMonth), p, 15f,
-                                bold = highlight || day.status == HabitDayStatus.DONE,
+                                bold = highlight || day.status == HabitDayStatus.DONE || day.status == HabitDayStatus.CATCH_UP,
                                 color = if (border == Color.TRANSPARENT && !highlight) p.muted else p.ink).apply {
                                 gravity = Gravity.CENTER
                                 textAlignment = View.TEXT_ALIGNMENT_CENTER
                                 setPadding(0, 0, 0, 0)
                                 setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-                                val tileBackground = SahlUi.shape(fill, dp(10), dp(1), border)
+                                val tileBackground = HabitCalendarUi.tileBackground(this@HabitDetailActivity, p, day.status, day.scheduledIndicator)
                                 background = if (highlight) android.graphics.drawable.LayerDrawable(arrayOf(
                                     SahlUi.shape(p.surface, dp(12), dp(1), p.ink), tileBackground
                                 )).apply { setLayerInset(1, dp(3), dp(3), dp(3), dp(3)) } else tileBackground
@@ -328,18 +328,7 @@ class HabitDetailActivity : SahlActivity() {
             }
         })
         card.addView(grid)
-        card.addView(habitRow().apply {
-            gravity = Gravity.CENTER
-            listOf(HabitDayStatus.DONE, HabitDayStatus.PARTIAL, HabitDayStatus.MISSED).forEachIndexed { index, status ->
-                addView(View(this@HabitDetailActivity).apply { background = SahlUi.oval(dayColors(status).second) },
-                    SahlUi.lp(dp(8), dp(8), start = if (index == 0) 0 else dp(8), end = dp(4)))
-                addView(SahlUi.label(this@HabitDetailActivity, getString(statusLabel(status)), p, 11f, color = p.muted))
-            }
-            addView(View(this@HabitDetailActivity).apply {
-                background = SahlUi.oval(Color.TRANSPARENT, dp(1), tint(HABIT_EMERALD, 165))
-            }, SahlUi.lp(dp(8), dp(8), start = dp(8), end = dp(4)))
-            addView(SahlUi.label(this@HabitDetailActivity, getString(R.string.hd_scheduled), p, 11f, color = p.muted))
-        }, SahlUi.lp(top = dp(10), bottom = dp(4)))
+        card.addView(HabitCalendarUi.legend(this, p), SahlUi.lp(top = dp(10), bottom = dp(4)))
         render()
         return habitColumn().apply {
             addView(card)
@@ -347,22 +336,10 @@ class HabitDetailActivity : SahlActivity() {
         }
     }
 
-    private fun dayColors(status: HabitDayStatus, scheduledIndicator: Boolean = false): Pair<Int, Int> = when (status) {
-        HabitDayStatus.DONE -> tint(HABIT_EMERALD, 56) to HABIT_EMERALD
-        HabitDayStatus.PARTIAL -> tint(HABIT_GOLD, 51) to HABIT_GOLD
-        HabitDayStatus.MISSED -> tint(p.red, 36) to tint(p.red, 155)
-        HabitDayStatus.FUTURE, HabitDayStatus.NOT_SCHEDULED ->
-            if (scheduledIndicator) p.surfaceAlt to tint(HABIT_EMERALD, 128)
-            else p.surfaceAlt to Color.TRANSPARENT
-    }
+    private fun dayColors(status: HabitDayStatus, scheduledIndicator: Boolean = false): Pair<Int, Int> =
+        HabitCalendarUi.dayColors(p, status, scheduledIndicator)
 
-    private fun statusLabel(status: HabitDayStatus) = when (status) {
-        HabitDayStatus.DONE -> R.string.hd_done
-        HabitDayStatus.PARTIAL -> R.string.hd_partial
-        HabitDayStatus.MISSED -> R.string.hd_missed
-        HabitDayStatus.NOT_SCHEDULED -> R.string.hd_not_scheduled
-        HabitDayStatus.FUTURE -> R.string.hd_future
-    }
+    private fun statusLabel(status: HabitDayStatus) = HabitCalendarUi.statusLabel(status)
 
     private fun openNoteSheet(h: Habit, day: Long, existingNote: String, isAutoPrompt: Boolean = false) {
         HabitNoteUi.showNoteSheet(
