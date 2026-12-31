@@ -41,6 +41,7 @@ object TaskImages {
     const val JPEG_QUALITY = 85
     const val MAX_IMAGES_PER_TASK = 12
     const val PROVIDER_SUFFIX = ".taskimages"
+    const val SAHL_CAMERA_PACKAGE = "com.sahl.camera"
 
     private val SAFE_NAME_RE = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 
@@ -347,17 +348,32 @@ object TaskImages {
         return out.toList()
     }
 
-    /** Launches the system camera using [TaskImageProvider] without requiring CAMERA permission. */
+    /**
+     * Launches SahlCamera explicitly (to bypass Android 11+ implicit-intent filtering), falling
+     * back to the system camera when SahlCamera is not installed, without requiring CAMERA permission.
+     */
     fun launchCamera(activity: Activity, requestCode: Int): File? {
         val (file, uri) = createTempCameraTarget(activity)
-        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+        val grantFlags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
+        fun buildCaptureIntent(packageName: String?) = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            if (packageName != null) setPackage(packageName)
             putExtra(MediaStore.EXTRA_OUTPUT, uri)
             clipData = ClipData.newRawUri("", uri)
-            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(grantFlags)
         }
         return try {
-            activity.startActivityForResult(intent, requestCode)
+            runCatching { activity.grantUriPermission(SAHL_CAMERA_PACKAGE, uri, grantFlags) }
+            activity.startActivityForResult(buildCaptureIntent(SAHL_CAMERA_PACKAGE), requestCode)
             file
+        } catch (_: ActivityNotFoundException) {
+            try {
+                activity.startActivityForResult(buildCaptureIntent(null), requestCode)
+                file
+            } catch (t: Throwable) {
+                runCatching { file.delete() }
+                Log.w("SahlTasks", "Camera launch failed", t)
+                null
+            }
         } catch (t: Throwable) {
             runCatching { file.delete() }
             Log.w("SahlTasks", "Camera launch failed", t)
