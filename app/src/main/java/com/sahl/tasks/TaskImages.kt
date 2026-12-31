@@ -1,20 +1,24 @@
 package com.sahl.tasks
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.database.Cursor
+import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.util.Log
 import android.util.LruCache
 import java.io.File
@@ -83,34 +87,55 @@ object TaskImages {
         }
     }
 
-    fun importFromUri(context: Context, uri: Uri): String? = runCatching {
-        val resolver = context.contentResolver
-        // 1. Read bounds only.
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            ?: return@runCatching null
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-
-        // 2. Decode with conservative sample size.
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, MAX_DIM)
+    fun importFromUri(context: Context, uri: Uri): String? {
+        val tmpFile = File(cameraTempDir(context), "import_${UUID.randomUUID()}.tmp")
+        return try {
+            val resolver = context.contentResolver
+            val input = resolver.openInputStream(uri)
+                ?: resolver.openAssetFileDescriptor(uri, "r")?.use { it.createInputStream() }
+            if (input == null) {
+                Log.w("SahlTasks", "Failed to open stream for task image URI: $uri")
+                return null
+            }
+            input.use { src ->
+                FileOutputStream(tmpFile).use { dst ->
+                    src.copyTo(dst)
+                }
+            }
+            if (!tmpFile.isFile || tmpFile.length() == 0L) null
+            else importFromFile(context, tmpFile)
+        } catch (t: Throwable) {
+            Log.w("SahlTasks", "Failed to import task image from URI", t)
+            null
+        } finally {
+            runCatching { tmpFile.delete() }
         }
-        val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
-            ?: return@runCatching null
-
-        // 3. Read EXIF orientation if available.
-        val orientation = runCatching {
-            resolver.openInputStream(uri)?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
-                ?: ExifInterface.ORIENTATION_NORMAL
-        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-
-        saveNormalizedBitmap(context, decoded, orientation)
-    }.onFailure {
-        Log.w("SahlTasks", "Failed to import task image from URI", it)
-    }.getOrNull()
+    }
 
     fun importFromFile(context: Context, source: File): String? = runCatching {
-        if (!source.isFile) return@runCatching null
+        if (!source.isFile || source.length() == 0L) return@runCatching null
+
+        if (Build.VERSION.SDK_INT >= 28) {
+            val decoded = runCatching {
+                val imgSource = ImageDecoder.createSource(source)
+                ImageDecoder.decodeBitmap(imgSource) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val w = info.size.width
+                    val h = info.size.height
+                    val longest = max(w, h)
+                    if (longest > MAX_DIM && longest > 0) {
+                        val ratio = MAX_DIM.toFloat() / longest.toFloat()
+                        val targetW = (w * ratio).roundToInt().coerceAtLeast(1)
+                        val targetH = (h * ratio).roundToInt().coerceAtLeast(1)
+                        decoder.setTargetSize(targetW, targetH)
+                    }
+                }
+            }.getOrNull()
+            if (decoded != null) {
+                return@runCatching saveNormalizedBitmap(context, decoded, ExifInterface.ORIENTATION_NORMAL)
+            }
+        }
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(source.absolutePath, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
@@ -126,6 +151,14 @@ object TaskImages {
         saveNormalizedBitmap(context, decoded, orientation)
     }.onFailure {
         Log.w("SahlTasks", "Failed to import task image from file", it)
+    }.getOrNull()
+
+    fun importBitmap(context: Context, bitmap: Bitmap): String? = runCatching {
+        if (bitmap.isRecycled) return@runCatching null
+        val copy = bitmap.copy(bitmap.config ?: Bitmap.Config.ARGB_8888, false) ?: return@runCatching null
+        saveNormalizedBitmap(context, copy, ExifInterface.ORIENTATION_NORMAL)
+    }.onFailure {
+        Log.w("SahlTasks", "Failed to import task image from bitmap", it)
     }.getOrNull()
 
     private fun saveNormalizedBitmap(context: Context, decoded: Bitmap, orientation: Int): String? {
@@ -259,21 +292,24 @@ object TaskImages {
 
     // ------------------------------------------------------------------ intent helpers
 
-    /** Permissionless Android Photo Picker on API 33+, falling back to ACTION_OPEN_DOCUMENT. */
+    /** Permissionless Android Photo Picker on API 33+, falling back to ACTION_OPEN_DOCUMENT / ACTION_GET_CONTENT. */
     fun launchImagePicker(activity: Activity, requestCode: Int, maxSelectable: Int) {
         val limit = maxSelectable.coerceIn(1, MAX_IMAGES_PER_TASK)
         if (Build.VERSION.SDK_INT >= 33) {
             val pickIntent = Intent(MediaStore.ACTION_PICK_IMAGES).apply {
                 type = "image/*"
                 if (limit > 1) {
-                    putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, limit)
+                    val maxAllowed = runCatching { MediaStore.getPickImagesMaxLimit() }.getOrDefault(limit)
+                    putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, minOf(limit, maxAllowed))
                 }
             }
-            if (pickIntent.resolveActivity(activity.packageManager) != null) {
-                runCatching {
-                    activity.startActivityForResult(pickIntent, requestCode)
-                    return
-                }
+            try {
+                activity.startActivityForResult(pickIntent, requestCode)
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Fall through to ACTION_OPEN_DOCUMENT.
+            } catch (t: Throwable) {
+                Log.w("SahlTasks", "Photo Picker launch failed", t)
             }
         }
         val docIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -282,16 +318,21 @@ object TaskImages {
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, limit > 1)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+        try {
+            activity.startActivityForResult(docIntent, requestCode)
+            return
+        } catch (_: ActivityNotFoundException) {
+            // Fall through to ACTION_GET_CONTENT.
+        } catch (t: Throwable) {
+            Log.w("SahlTasks", "ACTION_OPEN_DOCUMENT launch failed", t)
+        }
         val fallbackIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "image/*"
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, limit > 1)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val target = when {
-            docIntent.resolveActivity(activity.packageManager) != null -> docIntent
-            else -> fallbackIntent
-        }
-        runCatching { activity.startActivityForResult(target, requestCode) }
+        runCatching { activity.startActivityForResult(fallbackIntent, requestCode) }
     }
 
     fun extractPickerUris(data: Intent?): List<Uri> {
@@ -308,12 +349,12 @@ object TaskImages {
 
     /** Launches the system camera using [TaskImageProvider] without requiring CAMERA permission. */
     fun launchCamera(activity: Activity, requestCode: Int): File? {
-        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-        if (intent.resolveActivity(activity.packageManager) == null) return null
         val (file, uri) = createTempCameraTarget(activity)
-        intent.putExtra(MediaStore.EXTRA_OUTPUT, uri)
-        intent.clipData = ClipData.newRawUri("", uri)
-        intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            clipData = ClipData.newRawUri("", uri)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
         return try {
             activity.startActivityForResult(intent, requestCode)
             file
@@ -334,27 +375,40 @@ class TaskImageProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String = "image/jpeg"
 
-    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        val ctx = requireNotNull(context)
+    private fun resolveUriFile(ctx: Context, uri: Uri): Pair<String, File>? {
         val segments = uri.pathSegments
-        if (segments.size != 2) throw java.io.FileNotFoundException("Invalid path")
+        if (segments.size != 2) return null
         val kind = segments[0]
         val name = segments[1]
-        if (!TaskImages.isSafeFileName(name)) throw java.io.FileNotFoundException("Invalid name")
+        if (!TaskImages.isSafeFileName(name)) return null
+        return when (kind) {
+            "img" -> TaskImages.fileFor(ctx, name)?.let { kind to it }
+            "tmp" -> {
+                val root = TaskImages.cameraTempDir(ctx).canonicalFile
+                val file = File(root, name).canonicalFile
+                if (file.parentFile == root) kind to file else null
+            }
+            else -> null
+        }
+    }
+
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        val ctx = requireNotNull(context)
+        val (kind, file) = resolveUriFile(ctx, uri)
+            ?: throw java.io.FileNotFoundException("Invalid path")
         return when (kind) {
             "img" -> {
                 if (mode != "r") throw SecurityException("Read-only image path")
-                val file = TaskImages.fileFor(ctx, name) ?: throw java.io.FileNotFoundException()
                 if (!file.isFile) throw java.io.FileNotFoundException()
                 ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             }
             "tmp" -> {
-                val root = TaskImages.cameraTempDir(ctx).canonicalFile
-                val file = File(root, name).canonicalFile
-                if (file.parentFile != root) throw java.io.FileNotFoundException()
-                val pfdMode = when {
-                    mode.contains("w") -> ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE
-                    else -> ParcelFileDescriptor.MODE_READ_ONLY
+                file.parentFile?.mkdirs()
+                val parsed = ParcelFileDescriptor.parseMode(mode)
+                val pfdMode = if (mode.contains("w")) {
+                    parsed or ParcelFileDescriptor.MODE_CREATE
+                } else {
+                    parsed
                 }
                 ParcelFileDescriptor.open(file, pfdMode)
             }
@@ -362,7 +416,25 @@ class TaskImageProvider : ContentProvider() {
         }
     }
 
-    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = null
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor? {
+        val ctx = context ?: return null
+        val (_, file) = resolveUriFile(ctx, uri) ?: return null
+        val cols = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+        val row = Array<Any?>(cols.size) { i ->
+            when (cols[i]) {
+                OpenableColumns.DISPLAY_NAME -> file.name
+                OpenableColumns.SIZE -> if (file.exists()) file.length() else 0L
+                else -> null
+            }
+        }
+        return MatrixCursor(cols, 1).apply { addRow(row) }
+    }
     override fun insert(uri: Uri, values: ContentValues?): Uri? = throw UnsupportedOperationException()
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = throw UnsupportedOperationException()
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = throw UnsupportedOperationException()

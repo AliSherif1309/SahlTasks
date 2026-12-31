@@ -1224,22 +1224,44 @@ class MainActivity : SahlActivity() {
                 repo.io({
                     uris.take(limit).mapNotNull { uri -> TaskImages.importFromUri(applicationContext, uri) }
                 }, { imported ->
-                    if (!isDestroyed && imported.isNotEmpty()) {
-                        quickImagePaths.addAll(imported)
-                        renderQuickChips()
+                    if (!isDestroyed) {
+                        if (imported.isNotEmpty()) {
+                            quickImagePaths.addAll(imported)
+                            renderQuickChips()
+                        } else {
+                            android.widget.Toast.makeText(this, R.string.image_import_failed, android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     }
                 })
             }
             REQ_QUICK_TAKE_PHOTO -> {
-                val path = pendingQuickCameraPath ?: return
+                val path = pendingQuickCameraPath
                 pendingQuickCameraPath = null
-                val file = java.io.File(path)
+                val file = path?.let { java.io.File(it) }
+                val fallbackUri = data?.data
+                @Suppress("DEPRECATION")
+                val fallbackBitmap = data?.extras?.get("data") as? android.graphics.Bitmap
                 repo.io({
-                    TaskImages.importAndDeleteTemp(applicationContext, file)
+                    when {
+                        file != null && file.isFile && file.length() > 0L ->
+                            TaskImages.importAndDeleteTemp(applicationContext, file)
+                        else -> {
+                            file?.let { runCatching { it.delete() } }
+                            when {
+                                fallbackUri != null -> TaskImages.importFromUri(applicationContext, fallbackUri)
+                                fallbackBitmap != null -> TaskImages.importBitmap(applicationContext, fallbackBitmap)
+                                else -> null
+                            }
+                        }
+                    }
                 }, { name ->
-                    if (!isDestroyed && name != null) {
-                        quickImagePaths.add(name)
-                        renderQuickChips()
+                    if (!isDestroyed) {
+                        if (name != null) {
+                            quickImagePaths.add(name)
+                            renderQuickChips()
+                        } else {
+                            android.widget.Toast.makeText(this, R.string.image_import_failed, android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     }
                 })
             }

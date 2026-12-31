@@ -67,6 +67,7 @@ class TaskDetailActivity : SahlActivity() {
     private lateinit var attachmentsCard: LinearLayout
     private lateinit var priorityRow: LinearLayout
     private var pendingCameraPath: String? = null
+    private val pendingImportedImages = mutableListOf<String>()
     private lateinit var progressCount: TextView
     private lateinit var checklistMoreBtn: ImageView
     private lateinit var progressBar: SahlUi.ProgressBarView
@@ -78,6 +79,7 @@ class TaskDetailActivity : SahlActivity() {
         repo = TaskRepo.get(this)
         taskId = intent?.getStringExtra(EXTRA_TASK_ID) ?: ""
         restoringState = savedInstanceState
+        pendingCameraPath = savedInstanceState?.getString(K_PENDING_CAMERA)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -309,7 +311,16 @@ class TaskDetailActivity : SahlActivity() {
 
             val saved = restoringState
             restoringState = null
-            pendingCameraPath = saved?.getString(K_PENDING_CAMERA)
+            if (pendingCameraPath == null) {
+                pendingCameraPath = saved?.getString(K_PENDING_CAMERA)
+            }
+            if (pendingImportedImages.isNotEmpty()) {
+                val merged = ImageNames.sanitize(loaded.imagePaths + pendingImportedImages)
+                pendingImportedImages.clear()
+                val updated = loaded.copy(imagePaths = merged)
+                task = updated
+                repo.saveTask(updated)
+            }
             titleField.setText(saved?.getString(K_TITLE) ?: loaded.title)
             notesField.setText(saved?.getString(K_NOTES) ?: loaded.notes)
             tagsField.setText(saved?.getString(K_TAGS) ?: loaded.tags.joinToString(", "))
@@ -1023,9 +1034,13 @@ class TaskDetailActivity : SahlActivity() {
     }
 
     private fun addImportedImages(newNames: List<String>) {
-        val current = task ?: return
         if (newNames.isEmpty()) {
             Toast.makeText(this, R.string.image_import_failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val current = task
+        if (current == null) {
+            pendingImportedImages.addAll(newNames)
             return
         }
         val merged = ImageNames.sanitize(current.imagePaths + newNames)
@@ -1061,11 +1076,25 @@ class TaskDetailActivity : SahlActivity() {
                 })
             }
             REQ_TAKE_PHOTO -> {
-                val path = pendingCameraPath ?: return
+                val path = pendingCameraPath
                 pendingCameraPath = null
-                val file = java.io.File(path)
+                val file = path?.let { java.io.File(it) }
+                val fallbackUri = data?.data
+                @Suppress("DEPRECATION")
+                val fallbackBitmap = data?.extras?.get("data") as? android.graphics.Bitmap
                 repo.io({
-                    TaskImages.importAndDeleteTemp(applicationContext, file)
+                    when {
+                        file != null && file.isFile && file.length() > 0L ->
+                            TaskImages.importAndDeleteTemp(applicationContext, file)
+                        else -> {
+                            file?.let { runCatching { it.delete() } }
+                            when {
+                                fallbackUri != null -> TaskImages.importFromUri(applicationContext, fallbackUri)
+                                fallbackBitmap != null -> TaskImages.importBitmap(applicationContext, fallbackBitmap)
+                                else -> null
+                            }
+                        }
+                    }
                 }, { name ->
                     if (!isDestroyed) {
                         if (name != null) addImportedImages(listOf(name))
