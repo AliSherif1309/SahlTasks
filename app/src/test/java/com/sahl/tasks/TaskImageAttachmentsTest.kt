@@ -1,12 +1,16 @@
 package com.sahl.tasks
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ProviderInfo
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileOutputStream
@@ -268,6 +272,85 @@ class TaskImageAttachmentsTest {
         } finally {
             tmpFile.delete()
             imgFile.delete()
+        }
+    }
+
+    @Test
+    fun launchCameraTriesSahlCameraFirstWithExtraOutputAndGrantFlags() {
+        val launched = mutableListOf<Pair<Intent, Int>>()
+        val granted = mutableListOf<Triple<String, Uri, Int>>()
+        val activity = object : Activity() {
+            override fun grantUriPermission(toPackage: String?, uri: Uri?, modeFlags: Int) {
+                if (toPackage != null && uri != null) granted.add(Triple(toPackage, uri, modeFlags))
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun startActivityForResult(intent: Intent, requestCode: Int) {
+                launched.add(intent to requestCode)
+            }
+        }
+        val baseField = android.content.ContextWrapper::class.java.getDeclaredField("mBase")
+        baseField.isAccessible = true
+        baseField.set(activity, context)
+
+        val file = TaskImages.launchCamera(activity, 42)
+        try {
+            assertNotNull(file)
+            assertEquals(1, launched.size)
+            val (intent, reqCode) = launched.single()
+            assertEquals(42, reqCode)
+            assertEquals(MediaStore.ACTION_IMAGE_CAPTURE, intent.action)
+            assertEquals(TaskImages.SAHL_CAMERA_PACKAGE, intent.`package`)
+            val expectedFlags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
+            assertEquals(expectedFlags, intent.flags and expectedFlags)
+            @Suppress("DEPRECATION")
+            val outputUri = intent.getParcelableExtra<Uri>(MediaStore.EXTRA_OUTPUT)
+            assertNotNull(outputUri)
+            assertEquals(outputUri, intent.clipData?.getItemAt(0)?.uri)
+            assertEquals(1, granted.size)
+            assertEquals(TaskImages.SAHL_CAMERA_PACKAGE, granted.single().first)
+            assertEquals(outputUri, granted.single().second)
+            assertEquals(expectedFlags, granted.single().third and expectedFlags)
+        } finally {
+            file?.delete()
+        }
+    }
+
+    @Test
+    fun launchCameraFallsBackToImplicitIntentWhenSahlCameraMissing() {
+        val launched = mutableListOf<Intent>()
+        val activity = object : Activity() {
+            override fun grantUriPermission(toPackage: String?, uri: Uri?, modeFlags: Int) {}
+
+            @Deprecated("Deprecated in Java")
+            override fun startActivityForResult(intent: Intent, requestCode: Int) {
+                launched.add(intent)
+                if (intent.`package` == TaskImages.SAHL_CAMERA_PACKAGE) {
+                    throw ActivityNotFoundException("SahlCamera not installed")
+                }
+            }
+        }
+        val baseField = android.content.ContextWrapper::class.java.getDeclaredField("mBase")
+        baseField.isAccessible = true
+        baseField.set(activity, context)
+
+        val file = TaskImages.launchCamera(activity, 77)
+        try {
+            assertNotNull(file)
+            assertEquals(2, launched.size)
+            assertEquals(TaskImages.SAHL_CAMERA_PACKAGE, launched[0].`package`)
+            assertEquals(null, launched[1].`package`)
+            assertEquals(MediaStore.ACTION_IMAGE_CAPTURE, launched[1].action)
+            val expectedFlags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
+            assertEquals(expectedFlags, launched[1].flags and expectedFlags)
+            @Suppress("DEPRECATION")
+            val firstUri = launched[0].getParcelableExtra<Uri>(MediaStore.EXTRA_OUTPUT)
+            @Suppress("DEPRECATION")
+            val fallbackUri = launched[1].getParcelableExtra<Uri>(MediaStore.EXTRA_OUTPUT)
+            assertNotNull(firstUri)
+            assertEquals(firstUri, fallbackUri)
+        } finally {
+            file?.delete()
         }
     }
 }

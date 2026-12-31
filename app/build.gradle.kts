@@ -16,8 +16,8 @@ android {
         applicationId = "com.sahl.tasks"
         minSdk = 26
         targetSdk = 35
-        versionCode = 226
-        versionName = "1.226"
+        versionCode = 227
+        versionName = "1.227"
     }
 
     signingConfigs {
