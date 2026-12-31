@@ -136,10 +136,12 @@ jobs:
         run: |
           if [ "${RELEASE_EXISTS}" = "true" ]; then
             gh release upload "${TAG}" "${APK_NAME}" SHA256SUMS.txt --clobber
+            gh release edit "${TAG}" --latest
           else
             gh release create "${TAG}" "${APK_NAME}" SHA256SUMS.txt \
               --title "SahlTasks v${VERSION_NAME}" \
-              --notes "[skip ci] Remote signed release from main."
+              --notes "[skip ci] Remote signed release from main." \
+              --latest
           fi
 
       - name: Clean up temporary keystore
