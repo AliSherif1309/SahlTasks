@@ -574,4 +574,19 @@
     <string name="shortcut_habits_long">العادات اليومية</string>
     <string name="shortcut_focus_short">التركيز</string>
     <string name="shortcut_focus_long">مؤقّت التركيز</string>
+    <string name="attachments_title">المرفقات</string>
+    <string name="add_image">إضافة صورة</string>
+    <string name="pick_from_gallery">اختيار من المعرض</string>
+    <string name="take_photo">التقاط صورة</string>
+    <string name="remove_image">حذف الصورة</string>
+    <string name="remove_image_msg">هل تريد حذف هذه الصورة من المهمة؟</string>
+    <string name="share_image">مشاركة الصورة</string>
+    <string name="camera_unavailable">لا يوجد تطبيق كاميرا على هذا الجهاز.</string>
+    <string name="image_load_failed">تعذّر تحميل هذه الصورة.</string>
+    <string name="image_import_failed">تعذّر إرفاق الصورة.</string>
+    <string name="image_limit_reached">الحد الأقصى %1$s صور لكل مهمة.</string>
+    <string name="image_counter_fmt">%1$s / %2$s</string>
+    <string name="image_prev">الصورة السابقة</string>
+    <string name="image_next">الصورة التالية</string>
+    <string name="task_attachments_count_desc">%1$s صور مرفقة</string>
 </resources>

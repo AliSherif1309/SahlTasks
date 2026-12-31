@@ -41,6 +41,10 @@ class TaskDetailActivity : SahlActivity() {
         private const val K_NOTES = "notes"
         private const val K_TAGS = "tags"
         private const val K_NEW_ITEM = "new_item"
+        private const val K_PENDING_CAMERA = "pending_camera_path"
+        private const val REQ_PICK_IMAGE = 701
+        private const val REQ_TAKE_PHOTO = 702
+        private const val REQ_VIEW_IMAGES = 703
     }
 
     private lateinit var repo: TaskRepo
@@ -60,7 +64,9 @@ class TaskDetailActivity : SahlActivity() {
     private lateinit var quickActionsRow: LinearLayout
     private lateinit var metaChipsRow: LinearLayout
     private lateinit var reminderCard: LinearLayout
+    private lateinit var attachmentsCard: LinearLayout
     private lateinit var priorityRow: LinearLayout
+    private var pendingCameraPath: String? = null
     private lateinit var progressCount: TextView
     private lateinit var checklistMoreBtn: ImageView
     private lateinit var progressBar: SahlUi.ProgressBarView
@@ -163,6 +169,9 @@ class TaskDetailActivity : SahlActivity() {
         reminderCard = SahlUi.card(this, p)
         body.addView(reminderCard, SahlUi.lp(bottom = dp(12)))
 
+        attachmentsCard = SahlUi.card(this, p)
+        body.addView(attachmentsCard, SahlUi.lp(bottom = dp(12)))
+
         // Unlimited Checklist card
         val checkCard = SahlUi.card(this, p)
         val checkHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -263,6 +272,7 @@ class TaskDetailActivity : SahlActivity() {
         out.putString(K_NOTES, notesField.text?.toString() ?: "")
         out.putString(K_TAGS, tagsField.text?.toString() ?: "")
         out.putString(K_NEW_ITEM, addItemField.text?.toString() ?: "")
+        pendingCameraPath?.let { out.putString(K_PENDING_CAMERA, it) }
     }
 
     private val dirtyWatcher = object : TextWatcher {
@@ -299,6 +309,7 @@ class TaskDetailActivity : SahlActivity() {
 
             val saved = restoringState
             restoringState = null
+            pendingCameraPath = saved?.getString(K_PENDING_CAMERA)
             titleField.setText(saved?.getString(K_TITLE) ?: loaded.title)
             notesField.setText(saved?.getString(K_NOTES) ?: loaded.notes)
             tagsField.setText(saved?.getString(K_TAGS) ?: loaded.tags.joinToString(", "))
@@ -310,6 +321,7 @@ class TaskDetailActivity : SahlActivity() {
             renderTagSuggestions()
             renderQuickActions()
             renderReminders()
+            renderAttachments()
             renderChecklist()
         })
     }
@@ -873,5 +885,198 @@ class TaskDetailActivity : SahlActivity() {
         val removed = items.removeAt(idx)
         repo.deleteItem(removed)
         renderChecklist()
+    }
+
+    // ------------------------------------------------------------------ image attachments
+
+    private fun renderAttachments() {
+        val current = task ?: return
+        attachmentsCard.removeAllViews()
+        val images = current.imagePaths
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(SahlUi.icon(this, R.drawable.ic_image, p.green, 20), SahlUi.lp(dp(20), dp(20), end = dp(8)))
+        header.addView(SahlUi.label(this, getString(R.string.attachments_title), p, 16f, bold = true),
+            SahlUi.lp(0, WRAP_CONTENT, 1f))
+        if (images.isNotEmpty()) {
+            header.addView(
+                SahlUi.label(this, Fmt.number(this, images.size), p, 13f, bold = true, color = p.green),
+                SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(8)),
+            )
+        }
+        if (images.size < ImageNames.MAX_IMAGES_PER_TASK) {
+            header.addView(SahlUi.chip(this, getString(R.string.add_image), R.drawable.ic_add, p) {
+                showAddImageChooser()
+            })
+        }
+        attachmentsCard.addView(header, SahlUi.lp(bottom = if (images.isNotEmpty()) dp(10) else 0))
+
+        if (images.isNotEmpty()) {
+            val strip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val thumbSize = dp(88)
+            val corner = dp(12)
+            images.forEachIndexed { idx, fileName ->
+                val frame = FrameLayout(this).apply {
+                    background = SahlUi.shape(p.surfaceAlt, corner, dp(1), p.ring)
+                    clipToOutline = true
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { openImageViewer(idx) }
+                }
+                val imgView = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    tag = fileName
+                    val cached = TaskImages.getCachedThumbnail(fileName, thumbSize * 2)
+                    if (cached != null) setImageBitmap(cached)
+                    else {
+                        repo.io({ TaskImages.decodeThumbnail(applicationContext, fileName, thumbSize * 2) }, { bmp ->
+                            if (!isDestroyed && tag == fileName && bmp != null) setImageBitmap(bmp)
+                        })
+                    }
+                }
+                frame.addView(imgView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+                val removeBtn = FrameLayout(this).apply {
+                    background = SahlUi.oval(0xAA000000.toInt())
+                    contentDescription = getString(R.string.remove_image)
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { confirmRemoveImage(fileName) }
+                    addView(
+                        SahlUi.icon(this@TaskDetailActivity, R.drawable.ic_close, Color.WHITE, 14),
+                        FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER),
+                    )
+                }
+                frame.addView(removeBtn, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.TOP or Gravity.END).apply {
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                })
+
+                strip.addView(frame, SahlUi.lp(thumbSize, thumbSize, end = dp(8)))
+            }
+            attachmentsCard.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(strip)
+            }, SahlUi.lp())
+        }
+        SahlUi.applyFont(attachmentsCard)
+    }
+
+    private fun showAddImageChooser() {
+        val current = task ?: return
+        val remaining = ImageNames.MAX_IMAGES_PER_TASK - current.imagePaths.size
+        if (remaining <= 0) {
+            Toast.makeText(this, getString(R.string.image_limit_reached, Fmt.number(this, ImageNames.MAX_IMAGES_PER_TASK)), Toast.LENGTH_SHORT).show()
+            return
+        }
+        SahlUi.optionsSheet(this, getString(R.string.add_image), listOf(
+            SahlUi.Option(getString(R.string.pick_from_gallery), R.drawable.ic_image, tint = p.green) {
+                TaskImages.launchImagePicker(this, REQ_PICK_IMAGE, remaining)
+            },
+            SahlUi.Option(getString(R.string.take_photo), R.drawable.ic_camera, tint = p.gold) {
+                val target = TaskImages.launchCamera(this, REQ_TAKE_PHOTO)
+                if (target != null) {
+                    pendingCameraPath = target.absolutePath
+                } else {
+                    Toast.makeText(this, R.string.camera_unavailable, Toast.LENGTH_SHORT).show()
+                }
+            },
+        ))
+    }
+
+    private fun openImageViewer(index: Int) {
+        val current = task ?: return
+        if (current.imagePaths.isEmpty()) return
+        @Suppress("DEPRECATION")
+        startActivityForResult(
+            TaskImageViewerActivity.intent(this, current.imagePaths, index, allowDelete = true),
+            REQ_VIEW_IMAGES,
+        )
+    }
+
+    private fun confirmRemoveImage(fileName: String) {
+        SahlUi.confirm(
+            this,
+            getString(R.string.remove_image),
+            getString(R.string.remove_image_msg),
+            getString(R.string.delete),
+            danger = true,
+        ) {
+            removeImages(listOf(fileName))
+        }
+    }
+
+    private fun removeImages(toRemove: Collection<String>) {
+        val current = task ?: return
+        val drop = toRemove.toSet()
+        if (drop.isEmpty()) return
+        val updated = current.copy(imagePaths = current.imagePaths.filter { it !in drop })
+        task = updated
+        repo.saveTask(updated) {
+            if (!isDestroyed) renderAttachments()
+        }
+    }
+
+    private fun addImportedImages(newNames: List<String>) {
+        val current = task ?: return
+        if (newNames.isEmpty()) {
+            Toast.makeText(this, R.string.image_import_failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val merged = ImageNames.sanitize(current.imagePaths + newNames)
+        val updated = current.copy(imagePaths = merged)
+        task = updated
+        repo.saveTask(updated) {
+            if (!isDestroyed) renderAttachments()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) {
+            if (requestCode == REQ_TAKE_PHOTO) {
+                pendingCameraPath?.let { runCatching { java.io.File(it).delete() } }
+                pendingCameraPath = null
+            }
+            return
+        }
+        when (requestCode) {
+            REQ_PICK_IMAGE -> {
+                val uris = TaskImages.extractPickerUris(data)
+                if (uris.isEmpty()) return
+                val currentCount = task?.imagePaths?.size ?: 0
+                val limit = (ImageNames.MAX_IMAGES_PER_TASK - currentCount).coerceAtLeast(0)
+                if (limit == 0) return
+                repo.io({
+                    uris.take(limit).mapNotNull { uri -> TaskImages.importFromUri(applicationContext, uri) }
+                }, { imported ->
+                    if (!isDestroyed) addImportedImages(imported)
+                })
+            }
+            REQ_TAKE_PHOTO -> {
+                val path = pendingCameraPath ?: return
+                pendingCameraPath = null
+                val file = java.io.File(path)
+                repo.io({
+                    TaskImages.importAndDeleteTemp(applicationContext, file)
+                }, { name ->
+                    if (!isDestroyed) {
+                        if (name != null) addImportedImages(listOf(name))
+                        else Toast.makeText(this, R.string.image_import_failed, Toast.LENGTH_SHORT).show()
+                    }
+                })
+            }
+            REQ_VIEW_IMAGES -> {
+                val deleted = data?.getStringArrayListExtra(TaskImageViewerActivity.EXTRA_DELETED_IMAGES).orEmpty()
+                if (deleted.isNotEmpty()) removeImages(deleted)
+            }
+        }
     }
 }

@@ -26,7 +26,7 @@ class TaskDb(
 ) : SQLiteOpenHelper(context, NAME, null, VERSION) {
     companion object {
         const val NAME = "sahl_tasks.db"
-        const val VERSION = 10
+        const val VERSION = 11
         private val PHASE_TWO_COLUMNS = listOf(
             "reminder_offset_min INTEGER NOT NULL DEFAULT -1",
             "recurrence_rule TEXT NOT NULL DEFAULT ''",
@@ -88,6 +88,7 @@ class TaskDb(
         addOrganizationSchema(db)
         addFocusSchema(db)
         addCloudSyncSchema(db)
+        addTaskImageSchema(db)
         db.execSQL("CREATE INDEX idx_tasks_list ON tasks(list_id, deleted_at)")
         db.execSQL("CREATE INDEX idx_items_task ON checklist_items(task_id, deleted_at)")
     }
@@ -102,7 +103,12 @@ class TaskDb(
         if (oldVersion < 8) addFocusSchema(db)
         if (oldVersion < 9) addHabitCheckInNoteSchema(db)
         if (oldVersion < 10) addCloudSyncSchema(db)
+        if (oldVersion < 11) addTaskImageSchema(db)
     }
+
+    private fun addTaskImageSchema(db: SQLiteDatabase) = addTaskColumns(db, listOf(
+        "image_paths_json TEXT NOT NULL DEFAULT '[]'",
+    ))
 
     private fun addCloudSyncSchema(db: SQLiteDatabase) {
         addMissingColumns(db, "tasks", listOf(
@@ -260,6 +266,7 @@ class TaskDb(
         isPinnedToTop = long("is_pinned_to_top") != 0L,
         focusMinutes = long("focus_minutes").toInt(),
         constantAlertIntervalMin = long("constant_alert_interval_min").toInt().validAlertInterval(),
+        imagePaths = FolderSyncEngine.readImagePaths(runCatching { JSONArray(str("image_paths_json")) }.getOrNull()),
     )
     private fun Cursor.toItem() = ChecklistItem(str("id"), str("task_id"), str("text"), long("is_done") != 0L,
         long("sort_order"), long("updated_at"), long("deleted_at"))
@@ -284,6 +291,7 @@ class TaskDb(
         put("is_pinned_to_top", if (t.isPinnedToTop) 1 else 0)
         put("focus_minutes", t.focusMinutes.coerceAtLeast(0))
         put("constant_alert_interval_min", t.constantAlertIntervalMin.validAlertInterval())
+        put("image_paths_json", FolderSyncEngine.imagePathsJson(t).toString())
     }
     private fun values(i: ChecklistItem) = ContentValues().apply {
         put("id", i.id); put("task_id", i.taskId); put("text", i.text); put("is_done", if (i.isDone) 1 else 0)
@@ -659,12 +667,19 @@ class TaskRepo private constructor(val app: Context) {
 
     fun saveTask(t: Task, done: () -> Unit = {}) = write({ db ->
         val stored = db.task(t.id, includeDeleted = true)
+        val removedImages = if (stored != null && stored.deletedAt == 0L) {
+            stored.imagePaths.filter { it !in t.imagePaths }
+        } else emptyList()
         if (stored == null) db.upsert(t.copy(updatedAt = stamp()))
         else if (stored.deletedAt == 0L) db.upsert(t.copy(
             isCompleted = stored.isCompleted, completedAt = stored.completedAt,
             trashedAt = stored.trashedAt, isPinnedNotification = stored.isPinnedNotification,
             isPinnedToTop = stored.isPinnedToTop, focusMinutes = stored.focusMinutes, updatedAt = stamp(),
         ))
+        if (removedImages.isNotEmpty()) {
+            val referenced = db.tasks(includeDeleted = false).flatMapTo(HashSet()) { it.imagePaths }
+            TaskImages.deleteUnreferenced(app, removedImages, referenced)
+        }
     }, done)
 
     fun snoozeTask(id: String, minutes: Int, done: () -> Unit = {}) = io({ db ->
@@ -757,8 +772,13 @@ class TaskRepo private constructor(val app: Context) {
 
     /** Permanently deletes = tombstones the task and its checklist so deletion syncs everywhere. */
     private fun tombstoneTask(db: TaskDb, t: Task, s: Long) {
+        val removedImages = t.imagePaths
         db.upsert(t.copy(deletedAt = s, updatedAt = s))
         db.checklist(t.id).forEach { db.upsert(it.copy(deletedAt = s, updatedAt = s)) }
+        if (removedImages.isNotEmpty()) {
+            val referenced = db.tasks(includeDeleted = false).flatMapTo(HashSet()) { it.imagePaths }
+            TaskImages.deleteUnreferenced(app, removedImages, referenced)
+        }
     }
 
     fun deleteForever(id: String, done: () -> Unit = {}) {
@@ -814,6 +834,7 @@ class TaskRepo private constructor(val app: Context) {
             val src = db.task(sourceId) ?: return@io null
             val newId = Ids.uuid()
             val maxOrder = db.tasks().maxOfOrNull { it.sortOrder } ?: 0L
+            val copiedImages = src.imagePaths.mapNotNull { TaskImages.copyFile(app, it) }
             val copy = src.copy(
                 id = newId,
                 title = "${src.title} ($copySuffix)",
@@ -827,6 +848,7 @@ class TaskRepo private constructor(val app: Context) {
                 sortOrder = maxOrder + 1L,
                 createdAt = s,
                 updatedAt = s,
+                imagePaths = copiedImages,
             )
             val srcItems = db.checklist(sourceId)
             db.transaction {

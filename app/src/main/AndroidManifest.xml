@@ -14,6 +14,7 @@
     <queries>
         <intent><action android:name="com.sahl.action.UNION_APP" /></intent>
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+        <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
         <provider android:authorities="com.sahl.adhan.union" />
         <package android:name="com.sahl.adhan" />
         <package android:name="com.sahl.phone" />
@@ -33,6 +34,8 @@
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
         <provider android:name=".UpdateProvider" android:authorities="${applicationId}.updates"
+            android:exported="false" android:grantUriPermissions="true" />
+        <provider android:name=".TaskImageProvider" android:authorities="${applicationId}.taskimages"
             android:exported="false" android:grantUriPermissions="true" />
         <activity
             android:name=".MainActivity"
@@ -60,6 +63,9 @@
             android:name=".TaskDetailActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".TaskImageViewerActivity"
+            android:exported="false" />
         <activity
             android:name=".SettingsActivity"
             android:exported="false" />
