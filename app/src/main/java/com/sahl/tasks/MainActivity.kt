@@ -66,6 +66,10 @@ class MainActivity : SahlActivity() {
         private const val K_QUICK_DUE = "quick_due"
         private const val K_QUICK_PRIO = "quick_prio"
         private const val K_QUICK_LIST = "quick_list"
+        private const val K_QUICK_IMAGES = "quick_images"
+        private const val K_PENDING_QUICK_CAMERA = "pending_quick_camera"
+        private const val REQ_QUICK_PICK_IMAGE = 801
+        private const val REQ_QUICK_TAKE_PHOTO = 802
     }
 
     private lateinit var habitsView: HabitsView
@@ -90,6 +94,8 @@ class MainActivity : SahlActivity() {
     private var quickRepeat = ""
     private var quickPrayer = ""
     private var quickListId: String? = null
+    private val quickImagePaths = mutableListOf<String>()
+    private var pendingQuickCameraPath: String? = null
     private var parseQuickTitle = true
     private var matrixOpen = false
     private var calendarOpen = false
@@ -127,6 +133,7 @@ class MainActivity : SahlActivity() {
     private lateinit var calendarView: TaskCalendarView
     private lateinit var batchBar: LinearLayout
     private lateinit var quickDateChip: LinearLayout
+    private lateinit var quickImagesRow: LinearLayout
     private lateinit var quickBar: LinearLayout
     private lateinit var quickInput: EditText
     private lateinit var quickChipsRow: LinearLayout
@@ -164,6 +171,8 @@ class MainActivity : SahlActivity() {
             quickReminder = savedInstanceState.getInt(K_QUICK_REMINDER, -1)
             quickRepeat = savedInstanceState.getString(K_QUICK_REPEAT, "")
             quickPrayer = savedInstanceState.getString(K_QUICK_PRAYER, "")
+            quickImagePaths.addAll(savedInstanceState.getStringArrayList(K_QUICK_IMAGES).orEmpty())
+            pendingQuickCameraPath = savedInstanceState.getString(K_PENDING_QUICK_CAMERA)
             parseQuickTitle = savedInstanceState.getBoolean("parse_quick_title", true)
             matrixOpen = savedInstanceState.getBoolean("matrix_open")
             calendarOpen = savedInstanceState.getBoolean("calendar_open")
@@ -343,6 +352,14 @@ class MainActivity : SahlActivity() {
         quickBar.addView(chipsScroll, SahlUi.lp(bottom = dp(8)))
         quickDateChip = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         quickBar.addView(quickDateChip, SahlUi.lp())
+        quickImagesRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        quickBar.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(quickImagesRow)
+        }, SahlUi.lp())
 
         val inputRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
         quickInput = SahlUi.wrappingField(this, getString(R.string.quick_add_hint), p, maxLines = 4).apply {
@@ -605,6 +622,8 @@ class MainActivity : SahlActivity() {
         out.putString(K_QUICK_REPEAT, quickRepeat)
         out.putString(K_QUICK_PRAYER, quickPrayer)
         quickListId?.let { out.putString(K_QUICK_LIST, it) }
+        if (quickImagePaths.isNotEmpty()) out.putStringArrayList(K_QUICK_IMAGES, ArrayList(quickImagePaths))
+        pendingQuickCameraPath?.let { out.putString(K_PENDING_QUICK_CAMERA, it) }
     }
 
     @Deprecated("Deprecated in Java")
@@ -1086,7 +1105,13 @@ class MainActivity : SahlActivity() {
         val prioLabel = priorityLabel(quickPriority)
         val prioTint = if (quickPriority > 0) p.priorityColor(quickPriority) else null
         quickChipsRow.addView(SahlUi.chip(this, if (quickPriority > 0) prioLabel else getString(R.string.choose_priority),
-            R.drawable.ic_flag, p, quickPriority > 0, prioTint) { pickQuickPriority() })
+            R.drawable.ic_flag, p, quickPriority > 0, prioTint) { pickQuickPriority() },
+            SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(8)))
+        val imgLabel = if (quickImagePaths.isEmpty()) getString(R.string.add_image)
+            else getString(R.string.attachments_title) + " · " + Fmt.number(this, quickImagePaths.size)
+        quickChipsRow.addView(SahlUi.chip(this, imgLabel, R.drawable.ic_image, p, quickImagePaths.isNotEmpty()) {
+            showQuickAddImageChooser()
+        }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(8)))
         val timeLabel = quickTime?.let { Fmt.time(this, it) } ?: getString(R.string.no_time)
         quickChipsRow.addView(SahlUi.chip(this, timeLabel, R.drawable.ic_time, p, quickTime != null) {
             val time = quickTime ?: 9 * 60
@@ -1109,6 +1134,116 @@ class MainActivity : SahlActivity() {
         }
         SahlUi.applyFont(quickChipsRow)
         renderQuickDateChip()
+        renderQuickImagesRow()
+    }
+
+    private fun renderQuickImagesRow() {
+        quickImagesRow.removeAllViews()
+        if (quickImagePaths.isEmpty()) return
+        val size = dp(56)
+        val corner = dp(10)
+        quickImagePaths.forEachIndexed { idx, fileName ->
+            val frame = FrameLayout(this).apply {
+                background = SahlUi.shape(p.surfaceAlt, corner, dp(1), p.ring)
+                clipToOutline = true
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    startActivity(TaskImageViewerActivity.intent(this@MainActivity, quickImagePaths.toList(), idx, allowDelete = false))
+                }
+            }
+            val iv = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                tag = fileName
+                val cached = TaskImages.getCachedThumbnail(fileName, size * 2)
+                if (cached != null) setImageBitmap(cached)
+                else repo.io({ TaskImages.decodeThumbnail(applicationContext, fileName, size * 2) }, { bmp ->
+                    if (!isDestroyed && tag == fileName && bmp != null) setImageBitmap(bmp)
+                })
+            }
+            frame.addView(iv, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            val removeBtn = FrameLayout(this).apply {
+                background = SahlUi.oval(0xAA000000.toInt())
+                contentDescription = getString(R.string.remove_image)
+                setOnClickListener {
+                    quickImagePaths.remove(fileName)
+                    repo.io({ db ->
+                        val ref = db.tasks(includeDeleted = false).flatMapTo(HashSet()) { it.imagePaths }
+                        TaskImages.deleteUnreferenced(applicationContext, listOf(fileName), ref)
+                    })
+                    renderQuickChips()
+                }
+                addView(SahlUi.icon(this@MainActivity, R.drawable.ic_close, Color.WHITE, 12),
+                    FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER))
+            }
+            frame.addView(removeBtn, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.END).apply {
+                setMargins(dp(2), dp(2), dp(2), dp(2))
+            })
+            quickImagesRow.addView(frame, SahlUi.lp(size, size, end = dp(8), bottom = dp(8)))
+        }
+    }
+
+    private fun showQuickAddImageChooser() {
+        val remaining = ImageNames.MAX_IMAGES_PER_TASK - quickImagePaths.size
+        if (remaining <= 0) {
+            android.widget.Toast.makeText(this, getString(R.string.image_limit_reached, Fmt.number(this, ImageNames.MAX_IMAGES_PER_TASK)), android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        SahlUi.optionsSheet(this, getString(R.string.add_image), listOf(
+            SahlUi.Option(getString(R.string.pick_from_gallery), R.drawable.ic_image, tint = p.green) {
+                TaskImages.launchImagePicker(this, REQ_QUICK_PICK_IMAGE, remaining)
+            },
+            SahlUi.Option(getString(R.string.take_photo), R.drawable.ic_camera, tint = p.gold) {
+                val target = TaskImages.launchCamera(this, REQ_QUICK_TAKE_PHOTO)
+                if (target != null) {
+                    pendingQuickCameraPath = target.absolutePath
+                } else {
+                    android.widget.Toast.makeText(this, R.string.camera_unavailable, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+        ))
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) {
+            if (requestCode == REQ_QUICK_TAKE_PHOTO) {
+                pendingQuickCameraPath?.let { runCatching { java.io.File(it).delete() } }
+                pendingQuickCameraPath = null
+            }
+            return
+        }
+        when (requestCode) {
+            REQ_QUICK_PICK_IMAGE -> {
+                val uris = TaskImages.extractPickerUris(data)
+                if (uris.isEmpty()) return
+                val limit = (ImageNames.MAX_IMAGES_PER_TASK - quickImagePaths.size).coerceAtLeast(0)
+                if (limit == 0) return
+                repo.io({
+                    uris.take(limit).mapNotNull { uri -> TaskImages.importFromUri(applicationContext, uri) }
+                }, { imported ->
+                    if (!isDestroyed && imported.isNotEmpty()) {
+                        quickImagePaths.addAll(imported)
+                        renderQuickChips()
+                    }
+                })
+            }
+            REQ_QUICK_TAKE_PHOTO -> {
+                val path = pendingQuickCameraPath ?: return
+                pendingQuickCameraPath = null
+                val file = java.io.File(path)
+                repo.io({
+                    TaskImages.importAndDeleteTemp(applicationContext, file)
+                }, { name ->
+                    if (!isDestroyed && name != null) {
+                        quickImagePaths.add(name)
+                        renderQuickChips()
+                    }
+                })
+            }
+        }
     }
 
     private fun submitQuickAdd() {
@@ -1137,6 +1272,7 @@ class MainActivity : SahlActivity() {
             priority = priority, sortOrder = order, tagsCsv = tagsCsv, createdAt = now, updatedAt = now,
             dueTimeMin = dueTime, reminderOffsetMin = reminder,
             recurrenceRule = repeatRule, prayerAnchor = prayerAnchor,
+            imagePaths = quickImagePaths.toList(),
         )
         SahlUi.haptic(quickBar, confirm = true)
         quickInput.setText("")
@@ -1144,6 +1280,7 @@ class MainActivity : SahlActivity() {
         quickReminder = -1
         quickRepeat = ""
         quickPrayer = ""
+        quickImagePaths.clear()
         renderQuickChips()
         repo.saveTask(task) { reload() }
     }
@@ -1968,8 +2105,39 @@ class MainActivity : SahlActivity() {
                     SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT))
                 hasMeta = true
             }
+            if (t.imagePaths.isNotEmpty()) {
+                meta.addView(SahlUi.icon(this@MainActivity, R.drawable.ic_image, p.muted, 14).apply {
+                    contentDescription = getString(R.string.task_attachments_count_desc, Fmt.number(this@MainActivity, t.imagePaths.size))
+                }, SahlUi.lp(dp(14), dp(14), end = dp(3)))
+                meta.addView(SahlUi.label(this@MainActivity, Fmt.number(this@MainActivity, t.imagePaths.size), p, 12f, color = p.muted),
+                    SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(8)))
+                hasMeta = true
+            }
             if (hasMeta) col.addView(meta, SahlUi.lp(top = dp(5)))
             row.addView(col, SahlUi.lp(0, WRAP_CONTENT, 1f))
+
+            if (t.imagePaths.isNotEmpty() && selectedTaskIds.isEmpty() && t.trashedAt == 0L) {
+                val previewName = t.imagePaths.first()
+                val thumbSize = dp(40)
+                val thumb = ImageView(this@MainActivity).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = SahlUi.shape(p.surfaceAlt, dp(8), dp(1), p.ring)
+                    clipToOutline = true
+                    tag = previewName
+                    contentDescription = getString(R.string.attachments_title)
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        startActivity(TaskImageViewerActivity.intent(this@MainActivity, t.imagePaths, 0, allowDelete = false))
+                    }
+                    val cached = TaskImages.getCachedThumbnail(previewName, thumbSize * 2)
+                    if (cached != null) setImageBitmap(cached)
+                    else repo.io({ TaskImages.decodeThumbnail(applicationContext, previewName, thumbSize * 2) }, { bmp ->
+                        if (!isDestroyed && tag == previewName && bmp != null) setImageBitmap(bmp)
+                    })
+                }
+                row.addView(thumb, SahlUi.lp(thumbSize, thumbSize, start = dp(8)))
+            }
 
             if (t.isPinnedToTop && !t.isCompleted && t.trashedAt == 0L) {
                 row.addView(SahlUi.icon(this@MainActivity, R.drawable.ic_pin, p.gold, 16).apply {

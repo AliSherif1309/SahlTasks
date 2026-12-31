@@ -574,4 +574,19 @@
     <string name="shortcut_habits_long">Daily Habits</string>
     <string name="shortcut_focus_short">Focus</string>
     <string name="shortcut_focus_long">Focus Timer</string>
+    <string name="attachments_title">Attachments</string>
+    <string name="add_image">Add image</string>
+    <string name="pick_from_gallery">Choose from gallery</string>
+    <string name="take_photo">Take photo</string>
+    <string name="remove_image">Remove image</string>
+    <string name="remove_image_msg">Remove this image from the task?</string>
+    <string name="share_image">Share image</string>
+    <string name="camera_unavailable">No camera app found on this device.</string>
+    <string name="image_load_failed">Could not load this image.</string>
+    <string name="image_import_failed">Could not attach image.</string>
+    <string name="image_limit_reached">Maximum %1$s images per task.</string>
+    <string name="image_counter_fmt">%1$s / %2$s</string>
+    <string name="image_prev">Previous image</string>
+    <string name="image_next">Next image</string>
+    <string name="task_attachments_count_desc">%1$s attached images</string>
 </resources>

@@ -44,6 +44,7 @@ data class Task(
     val constantAlertIntervalMin: Int = 0,
     val isPinnedToTop: Boolean = false,
     val focusMinutes: Int = 0,
+    val imagePaths: List<String> = emptyList(),
 ) {
     val tags: List<String> get() = Tags.split(tagsCsv)
 }
@@ -173,6 +174,20 @@ object Tags {
         csv.split(',').map { it.trim().removePrefix("#").trim() }.filter { it.isNotEmpty() }.distinct()
 
     fun join(tags: List<String>): String = split(tags.joinToString(",")).joinToString(",")
+}
+
+/** Pure-JVM filename validation for task image attachments (prevents path traversal). */
+object ImageNames {
+    const val MAX_IMAGES_PER_TASK = 12
+    private val SAFE_NAME_RE = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
+
+    fun isSafe(name: String): Boolean {
+        if (name.isBlank() || name.contains("..") || name.contains('/') || name.contains('\\')) return false
+        return SAFE_NAME_RE.matches(name)
+    }
+
+    fun sanitize(names: Collection<String>): List<String> =
+        names.map { it.trim() }.filter { isSafe(it) }.distinct().take(MAX_IMAGES_PER_TASK)
 }
 
 /** Pure filtering/sorting rules for the smart views (unit-testable, used by the repository). */

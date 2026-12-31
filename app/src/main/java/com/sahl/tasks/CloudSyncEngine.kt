@@ -53,6 +53,7 @@ object CloudSyncEngine {
         val isPinnedToTop: Boolean? = null,
         val isPinnedNotification: Boolean? = null,
         val constantAlertIntervalMin: Int? = null,
+        val imagePaths: List<String>? = null,
     )
 
     data class RemoteHabit(
@@ -270,6 +271,7 @@ object CloudSyncEngine {
             "isPinnedToTop" to task.isPinnedToTop,
             "isPinnedNotification" to task.isPinnedNotification,
             "constantAlertIntervalMin" to task.constantAlertIntervalMin.validAlertInterval(),
+            "imagePaths" to ImageNames.sanitize(task.imagePaths),
         )
     }
 
@@ -360,6 +362,7 @@ object CloudSyncEngine {
             isPinnedToTop = data["isPinnedToTop"] as? Boolean,
             isPinnedNotification = data["isPinnedNotification"] as? Boolean,
             constantAlertIntervalMin = (data["constantAlertIntervalMin"] as? Number)?.toInt()?.validAlertInterval(),
+            imagePaths = (data["imagePaths"] as? List<*>)?.mapNotNull { it as? String }?.let { ImageNames.sanitize(it) },
         )
     }
 
@@ -518,6 +521,7 @@ object CloudSyncEngine {
                 constantAlertIntervalMin = remote.constantAlertIntervalMin ?: existing?.constantAlertIntervalMin ?: 0,
                 isPinnedToTop = remote.isPinnedToTop ?: existing?.isPinnedToTop ?: false,
                 focusMinutes = existing?.focusMinutes ?: 0,
+                imagePaths = remote.imagePaths ?: existing?.imagePaths ?: emptyList(),
             )
         }
 

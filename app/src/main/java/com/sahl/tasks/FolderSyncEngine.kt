@@ -75,6 +75,21 @@ object FolderSyncEngine {
         return reminders.toList()
     }
 
+    internal fun imagePathsJson(task: Task): JSONArray = JSONArray().apply {
+        ImageNames.sanitize(task.imagePaths).forEach { put(it) }
+    }
+
+    internal fun readImagePaths(array: JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        val names = buildList {
+            for (index in 0 until array.length()) {
+                val raw = array.optString(index, "").trim()
+                if (raw.isNotEmpty()) add(raw)
+            }
+        }
+        return ImageNames.sanitize(names)
+    }
+
     fun taskJson(t: Task) = JSONObject().apply {
         put("id", t.id); put("listId", t.listId ?: JSONObject.NULL); put("title", t.title); put("notes", t.notes)
         put("dueDateEpochDay", t.dueDateEpochDay ?: JSONObject.NULL); put("dueTimeMin", t.dueTimeMin ?: JSONObject.NULL)
@@ -88,6 +103,7 @@ object FolderSyncEngine {
         put("isPinnedNotification", t.isPinnedNotification)
         put("isPinnedToTop", t.isPinnedToTop)
         put("constantAlertIntervalMin", t.constantAlertIntervalMin.validAlertInterval())
+        put("imagePaths", imagePathsJson(t))
     }
 
     fun itemJson(i: ChecklistItem) = JSONObject().apply {
@@ -150,6 +166,7 @@ object FolderSyncEngine {
                     isPinnedNotification = j.optBoolean("isPinnedNotification"),
                     isPinnedToTop = j.optBoolean("isPinnedToTop"),
                     constantAlertIntervalMin = j.optInt("constantAlertIntervalMin").validAlertInterval(),
+                    imagePaths = readImagePaths(j.optJSONArray("imagePaths")),
                 )
                 task.copy(extraReminders = task.reminderChoices().filter { it != TaskReminder.BeforeDue(task.reminderOffsetMin) })
             }
