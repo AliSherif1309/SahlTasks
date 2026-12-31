@@ -1,14 +1,24 @@
 package com.sahl.tasks
 
 import android.content.Context
+import android.content.pm.ProviderInfo
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.net.Uri
+import android.provider.OpenableColumns
 import java.io.File
+import java.io.FileOutputStream
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -135,6 +145,129 @@ class TaskImageAttachmentsTest {
         } finally {
             keep.delete()
             orphan.delete()
+        }
+    }
+
+    private fun writeSampleImage(file: File, format: Bitmap.CompressFormat, width: Int = 64, height: Int = 48) {
+        file.parentFile?.mkdirs()
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Color.rgb(40, 120, 200))
+        try {
+            FileOutputStream(file).use { out ->
+                assertTrue(bmp.compress(format, 90, out))
+            }
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    @Test
+    fun importFromUriImportsPngAndJpegIntoInternalStorage() {
+        for (format in listOf(Bitmap.CompressFormat.PNG, Bitmap.CompressFormat.JPEG)) {
+            val ext = if (format == Bitmap.CompressFormat.PNG) "png" else "jpg"
+            val srcFile = File(context.cacheDir, "sample_import.$ext")
+            writeSampleImage(srcFile, format)
+            var importedName: String? = null
+            try {
+                importedName = TaskImages.importFromUri(context, Uri.fromFile(srcFile))
+                assertNotNull("importFromUri returned null for $ext", importedName)
+                val outFile = TaskImages.fileFor(context, importedName!!)
+                assertNotNull(outFile)
+                assertTrue(outFile!!.isFile && outFile.length() > 0L)
+                assertTrue(importedName.endsWith(".jpg"))
+                val decoded = BitmapFactory.decodeFile(outFile.absolutePath)
+                assertNotNull(decoded)
+                decoded?.recycle()
+            } finally {
+                srcFile.delete()
+                importedName?.let { TaskImages.fileFor(context, it)?.delete() }
+            }
+        }
+    }
+
+    @Test
+    fun importFromFileAndImportAndDeleteTempWork() {
+        val src = File(context.cacheDir, "import_direct.png")
+        writeSampleImage(src, Bitmap.CompressFormat.PNG, 80, 60)
+        var importedFromFile: String? = null
+        var importedFromTemp: String? = null
+        try {
+            importedFromFile = TaskImages.importFromFile(context, src)
+            assertNotNull(importedFromFile)
+            assertTrue(src.exists())
+            assertTrue(TaskImages.exists(context, importedFromFile!!))
+
+            val temp = File(TaskImages.cameraTempDir(context), "capture_test.jpg")
+            writeSampleImage(temp, Bitmap.CompressFormat.JPEG, 64, 64)
+            importedFromTemp = TaskImages.importAndDeleteTemp(context, temp)
+            assertNotNull(importedFromTemp)
+            assertFalse("Temp file must be deleted after import", temp.exists())
+            assertTrue(TaskImages.exists(context, importedFromTemp!!))
+        } finally {
+            src.delete()
+            importedFromFile?.let { TaskImages.fileFor(context, it)?.delete() }
+            importedFromTemp?.let { TaskImages.fileFor(context, it)?.delete() }
+        }
+    }
+
+    @Test
+    fun taskImageProviderSupportsQueryAndEnforcesAccessModes() {
+        val authority = "${context.packageName}${TaskImages.PROVIDER_SUFFIX}"
+        val info = ProviderInfo().apply {
+            this.authority = authority
+            exported = false
+            grantUriPermissions = true
+        }
+        val controller = Robolectric.buildContentProvider(TaskImageProvider::class.java).create(info)
+        val provider = controller.get()
+
+        val tmpName = "provider_test.jpg"
+        val tmpUri = Uri.parse("content://$authority/tmp/$tmpName")
+        val tmpFile = File(TaskImages.cameraTempDir(context), tmpName)
+        val imgName = "provider_img.jpg"
+        val imgUri = Uri.parse("content://$authority/img/$imgName")
+        val imgFile = TaskImages.fileFor(context, imgName)!!
+
+        try {
+            // Write via "w" and overwrite via "wt"
+            provider.openFile(tmpUri, "w").use { pfd ->
+                FileOutputStream(pfd.fileDescriptor).use { it.write("hello".toByteArray()) }
+            }
+            provider.openFile(tmpUri, "wt").use { pfd ->
+                FileOutputStream(pfd.fileDescriptor).use { it.write("world!".toByteArray()) }
+            }
+            // Read back via "r"
+            provider.openFile(tmpUri, "r").use { pfd ->
+                val text = java.io.FileInputStream(pfd.fileDescriptor).use { it.readBytes().decodeToString() }
+                assertEquals("world!", text)
+            }
+            // Query /tmp/ returns DISPLAY_NAME and SIZE
+            provider.query(tmpUri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)!!.use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(tmpName, c.getString(0))
+                assertEquals(6L, c.getLong(1))
+            }
+
+            // /img/ allows "r", rejects "w", and returns DISPLAY_NAME and SIZE
+            imgFile.writeBytes("imgdata".toByteArray())
+            provider.openFile(imgUri, "r").use { pfd ->
+                val text = java.io.FileInputStream(pfd.fileDescriptor).use { it.readBytes().decodeToString() }
+                assertEquals("imgdata", text)
+            }
+            provider.query(imgUri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)!!.use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(imgName, c.getString(0))
+                assertEquals(7L, c.getLong(1))
+            }
+            try {
+                provider.openFile(imgUri, "w").close()
+                fail("Expected SecurityException when opening /img/ for write")
+            } catch (_: SecurityException) {
+                // Expected.
+            }
+        } finally {
+            tmpFile.delete()
+            imgFile.delete()
         }
     }
 }

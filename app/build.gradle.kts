@@ -16,8 +16,8 @@ android {
         applicationId = "com.sahl.tasks"
         minSdk = 26
         targetSdk = 35
-        versionCode = 225
-        versionName = "1.225"
+        versionCode = 226
+        versionName = "1.226"
     }
 
     signingConfigs {
@@ -50,6 +50,7 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.maxHeapSize = "2g"
+            it.jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED")
             it.systemProperty("robolectric.dependency.repo.url", System.getenv("ROBOLECTRIC_REPO_URL") ?: "https://repo.maven.apache.org/maven2")
             it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         }
