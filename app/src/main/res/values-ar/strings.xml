@@ -502,6 +502,12 @@
     <string name="prayer_after_isha">بعد العشاء</string>
     <string name="prayer_after_with_time">%1$s (%2$s)</string>
     <string name="prayer_custom_offsets">مدة مخصصة عبر سهل أذان</string>
+    <string name="prayer_after_jumuah">بعد الجمعة</string>
+    <string name="prayer_jumuah">الجمعة</string>
+    <string name="prayer_conflict_warning">يتعارض مع وقت صلاة %1$s</string>
+    <string name="prayer_shift_after">ترحيل لما بعد الصلاة (%1$s)</string>
+    <string name="prayer_shift_before">قبل الصلاة (%1$s)</string>
+    <string name="prayer_quick_slots">أوقات ما بعد الصلاة</string>
     <string name="whisper_morning">اللهم بارك لأمتي في بكورها</string>
     <string name="whisper_friday">اللهم صلِّ على نبينا محمد</string>
     <string name="whisper_general">سبحان الله وبحمده</string>
