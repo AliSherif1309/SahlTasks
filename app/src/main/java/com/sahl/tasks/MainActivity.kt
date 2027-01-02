@@ -133,6 +133,7 @@ class MainActivity : SahlActivity() {
     private lateinit var calendarView: TaskCalendarView
     private lateinit var batchBar: LinearLayout
     private lateinit var quickDateChip: LinearLayout
+    private lateinit var quickConflictRow: LinearLayout
     private lateinit var quickImagesRow: LinearLayout
     private lateinit var quickBar: LinearLayout
     private lateinit var quickInput: EditText
@@ -352,6 +353,8 @@ class MainActivity : SahlActivity() {
         quickBar.addView(chipsScroll, SahlUi.lp(bottom = dp(8)))
         quickDateChip = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         quickBar.addView(quickDateChip, SahlUi.lp())
+        quickConflictRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        quickBar.addView(quickConflictRow, SahlUi.lp())
         quickImagesRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1118,6 +1121,7 @@ class MainActivity : SahlActivity() {
             TimePickerDialog(this, { _, hour, minute ->
                 quickTime = hour * 60 + minute
                 quickDueDay = quickDueDay ?: Fmt.today()
+                quickPrayer = ""
                 renderQuickChips()
             }, time / 60, time % 60, android.text.format.DateFormat.is24HourFormat(this)).show()
         }, SahlUi.lp(WRAP_CONTENT, WRAP_CONTENT, end = dp(8)))
@@ -1133,6 +1137,20 @@ class MainActivity : SahlActivity() {
             renderQuickChips()
         }
         SahlUi.applyFont(quickChipsRow)
+        TaskSchedulePicker.renderConflictGuard(
+            this,
+            quickConflictRow,
+            Task("", title = "", dueDateEpochDay = quickDueDay, dueTimeMin = quickTime,
+                reminderOffsetMin = quickReminder, recurrenceRule = quickRepeat, prayerAnchor = quickPrayer),
+            prayerEntries,
+        ) {
+            quickDueDay = it.dueDateEpochDay
+            quickTime = it.dueTimeMin
+            quickReminder = it.reminderOffsetMin
+            quickRepeat = it.recurrenceRule
+            quickPrayer = it.prayerAnchor
+            renderQuickChips()
+        }
         renderQuickDateChip()
         renderQuickImagesRow()
     }

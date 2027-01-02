@@ -7,7 +7,7 @@ import java.time.ZoneId
 
 /** Query on a background thread. A debug build ordinarily lacks the shared signing permission. */
 object AdhanUnionBridge {
-    private val uri = Uri.parse("content://com.sahl.adhan.union/prayers")
+    private val uri by lazy { Uri.parse("content://com.sahl.adhan.union/prayers") }
     val prayers = listOf("FAJR", "DHUHR", "ASR", "MAGHRIB", "ISHA")
     data class Prayer(val index: Int, val timeMillis: Long)
 

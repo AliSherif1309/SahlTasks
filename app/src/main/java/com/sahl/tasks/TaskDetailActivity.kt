@@ -52,6 +52,7 @@ class TaskDetailActivity : SahlActivity() {
     private var task: Task? = null
     private var lists: List<TaskList> = emptyList()
     private var allSuggestedTags: List<String> = emptyList()
+    private var prayerEntries: List<AdhanUnionBridge.Prayer> = emptyList()
     private var items: MutableList<ChecklistItem> = mutableListOf()
     private var dirty = false
     private var restoringState: Bundle? = null
@@ -63,6 +64,7 @@ class TaskDetailActivity : SahlActivity() {
     private lateinit var tagSuggestionsRow: LinearLayout
     private lateinit var quickActionsRow: LinearLayout
     private lateinit var metaChipsRow: LinearLayout
+    private lateinit var prayerConflictRow: LinearLayout
     private lateinit var reminderCard: LinearLayout
     private lateinit var attachmentsCard: LinearLayout
     private lateinit var priorityRow: LinearLayout
@@ -133,7 +135,9 @@ class TaskDetailActivity : SahlActivity() {
         val metaCard = SahlUi.card(this, p)
         metaChipsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         metaCard.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(metaChipsRow) },
-            SahlUi.lp(bottom = dp(12)))
+            SahlUi.lp(bottom = dp(6)))
+        prayerConflictRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        metaCard.addView(prayerConflictRow, SahlUi.lp(bottom = dp(6)))
 
         metaCard.addView(SahlUi.label(this, getString(R.string.choose_priority), p, 13f, bold = true, color = p.muted),
             SahlUi.lp(bottom = dp(6)))
@@ -242,6 +246,12 @@ class TaskDetailActivity : SahlActivity() {
         setRoot(root)
 
         loadTask()
+        repo.io({ AdhanUnionBridge.query(applicationContext) }, { entries ->
+            if (!isDestroyed && !isFinishing) {
+                prayerEntries = entries
+                renderMetaChips()
+            }
+        })
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -497,6 +507,13 @@ class TaskDetailActivity : SahlActivity() {
             renderMetaChips()
         }
         SahlUi.applyFont(metaChipsRow)
+        TaskSchedulePicker.renderConflictGuard(this, prayerConflictRow, t, prayerEntries) { updated ->
+            task = updated
+            dirty = true
+            flushTask()
+            renderMetaChips()
+            renderReminders()
+        }
     }
 
     private fun renderReminders() {
@@ -692,7 +709,7 @@ class TaskDetailActivity : SahlActivity() {
         val cur = t.dueTimeMin ?: (9 * 60)
         fun setTime(min: Int?) {
             val day = t.dueDateEpochDay ?: if (min != null) Fmt.today() else null
-            task = t.copy(dueDateEpochDay = day, dueTimeMin = min)
+            task = t.copy(dueDateEpochDay = day, dueTimeMin = min, prayerAnchor = if (min != null) "" else t.prayerAnchor)
             dirty = true; flushTask(); renderMetaChips()
         }
         SahlUi.optionsSheet(this, getString(R.string.pick_time), listOf(

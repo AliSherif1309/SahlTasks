@@ -502,6 +502,12 @@
     <string name="prayer_after_isha">After Isha</string>
     <string name="prayer_after_with_time">%1$s (%2$s)</string>
     <string name="prayer_custom_offsets">Custom offset via SahlAdhan</string>
+    <string name="prayer_after_jumuah">After Jumu\'ah</string>
+    <string name="prayer_jumuah">Jumu\'ah</string>
+    <string name="prayer_conflict_warning">Conflicts with %1$s prayer</string>
+    <string name="prayer_shift_after">Shift after prayer (%1$s)</string>
+    <string name="prayer_shift_before">Before prayer (%1$s)</string>
+    <string name="prayer_quick_slots">After-prayer slots</string>
     <string name="whisper_morning">O Allah, bless my nation in its early morning</string>
     <string name="whisper_friday">O Allah, send blessings upon our Prophet Muhammad</string>
     <string name="whisper_general">Glory be to Allah and praise Him</string>
